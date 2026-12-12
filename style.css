@@ -942,16 +942,16 @@
 .smp_mes_badge {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     margin-left: 5px;
-    padding: 0 5px;
-    height: 18px;
+    padding: 2px 7px;
+    min-height: 20px;
     border-radius: 999px;
     border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
     background-color: rgba(255, 255, 255, 0.05);
     color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, inherit));
     font-size: 0.78em;
-    line-height: 1;
+    line-height: 1.35;
     vertical-align: middle;
     cursor: pointer;
     user-select: none;
@@ -971,6 +971,7 @@
 
 .smp_mes_badge_text {
     max-width: 96px;
+    line-height: 1.35;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
