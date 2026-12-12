@@ -1394,7 +1394,7 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.id = 'smp_refresh_models_btn';
-        btn.className = 'smp_refresh_btn menu_button';
+        btn.className = 'smp_refresh_btn';
         btn.title = '手动拉取 / 刷新最新模型列表';
         btn.innerHTML = '<i class="fa-solid fa-rotate"></i>';
         btn.addEventListener('click', (e) => {
