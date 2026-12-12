@@ -9,15 +9,16 @@
     const SEARCH_PLACEHOLDER = '输入模型 ID 或关键词实时搜索（空格分隔多词）';
 
     const GROUP_MODES = [
+        { key: 'model', label: '模型', title: '按现役主流模型系列归类（不区分版本号，如 Claude Opus / Sonnet / Gemini Pro / GPT / DeepSeek R1 等）' },
         { key: 'prefix', label: '前缀', title: '按模型名前缀分组（如 [前缀] / 厂商/）' },
         { key: 'vendor', label: '厂商', title: '按模型厂商/渠道分组（Claude / Gemini / GPT / DeepSeek 等）' },
-        { key: 'billing', label: '计费', title: '按计费方式分组（优先读取中转站原生参数，回退模型名识别）' },
+        { key: 'billing', label: '计费', title: '按计费方式分组（优先读取中转站原生参数与模型备注，回退模型名识别）' },
     ];
 
     const DEFAULT_SETTINGS = {
         version: 2,
         activeTab: 'pinned',   // 'pinned' | 'all'
-        groupMode: 'prefix',   // 'prefix' | 'vendor' | 'billing'
+        groupMode: 'model',    // 'model' | 'prefix' | 'vendor' | 'billing'
         activeGroup: '__all__',
         hideNativeSelect: true,
         pinnedByUrl: {},       // Record<normalizedUrl, string[]>
@@ -390,6 +391,83 @@
         return '其他';
     }
 
+    function stripModelDecorators(modelId) {
+        let s = String(modelId ?? '').trim();
+        // 去掉中转站常见的方括号/中文括号/圆括号标签（前后都可能出现）
+        s = s.replace(/[\[【(（][^\]】)）]{1,24}[\]】)）]/g, ' ');
+        // 若有斜杠命名空间，保留后半段核心模型名（同时保留整体用于兜底）
+        if (s.includes('/')) {
+            const parts = s.split('/').filter(Boolean);
+            s = parts[parts.length - 1] || s;
+        }
+        return s.toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    function classifyByModelFamily(modelId, meta) {
+        const core = stripModelDecorators(modelId);
+        const rawLower = String(modelId ?? '').toLowerCase();
+        const owned = String(meta?.owned_by || meta?.provider || meta?.vendor || '').toLowerCase();
+        const combined = `${core} ${rawLower} ${owned}`;
+
+        // 先识别明显的非文本对话/多模态工具模型，避免混在聊天模型里
+        if (/(?:^|[-_/\s])(dall-e|dalle|imagen|veo|sora|flux|midjourney|mj|sdxl|stable-diffusion|whisper|tts|text-embedding|embedding|bge-|rerank|moderation|suno|kling|runway|luma)(?:$|[-_/\s\d])/i.test(core)) {
+            return '多模态 / 工具';
+        }
+
+        // Claude 系列（按档位归类，不区分版本号）
+        if (/claude|anthropic|\b(opus|sonnet|haiku)\b/.test(combined)) {
+            if (/opus/.test(core) || /opus/.test(rawLower)) return 'Claude Opus';
+            if (/sonnet/.test(core) || /sonnet/.test(rawLower)) return 'Claude Sonnet';
+            if (/haiku/.test(core) || /haiku/.test(rawLower)) return 'Claude Haiku';
+            return 'Claude';
+        }
+
+        // Gemini 系列（区分 Pro / Flash / 其余主力系列，不区分版本号）
+        if (/gemini|gemma/.test(combined)) {
+            if (/gemma/.test(core)) return 'Gemma';
+            if (/flash/.test(core) || /flash/.test(rawLower)) return 'Gemini Flash';
+            if (/\bpro\b|-pro\b|_pro\b/.test(core) || /gemini.*pro/.test(rawLower)) return 'Gemini Pro';
+            return 'Gemini';
+        }
+
+        // OpenAI 推理 o 系列 & GPT 系列（不区分版本号）
+        if (/(?:^|[-_/\s])o[134](?:$|[-_/\s.])/.test(core) && !/gpt/.test(core)) {
+            return 'OpenAI o系列';
+        }
+        if (/codex/.test(core)) {
+            return 'Codex';
+        }
+        if (/\bgpt\b|gpt-|chatgpt/.test(combined)) {
+            return 'GPT';
+        }
+
+        // DeepSeek 系列（区分推理 R1 与对话 V 系列，不区分小版本）
+        if (/deepseek/.test(combined)) {
+            if (/\br1\b|r1-|reasoner/.test(core) || /deepseek.*(?:r1|reasoner)/.test(rawLower)) {
+                return 'DeepSeek R1';
+            }
+            return 'DeepSeek';
+        }
+
+        // 其余现役主流模型（不区分版本号）
+        if (/grok/.test(combined)) return 'Grok';
+        if (/qwen|qwq|qvq/.test(combined)) return 'Qwen';
+        if (/kimi|moonshot/.test(combined)) return 'Kimi';
+        if (/glm|chatglm/.test(combined)) return 'GLM';
+        if (/doubao|skylark/.test(combined)) return '豆包';
+        if (/minimax|abab/.test(combined)) return 'MiniMax';
+        if (/llama/.test(combined)) return 'Llama';
+        if (/mistral|mixtral|codestral|pixtral|magistral/.test(combined)) return 'Mistral';
+        if (/command/.test(core) || /cohere/.test(owned)) return 'Command';
+        if (/(?:^|[-_/\s])yi[-_\s]|01-ai/.test(combined)) return 'Yi';
+        if (/step-/.test(core) || /stepfun/.test(combined)) return '阶跃星辰';
+        if (/hunyuan/.test(combined)) return '混元';
+        if (/ernie/.test(combined)) return '文心';
+        if (/sonar|perplexity/.test(combined)) return 'Perplexity';
+
+        return '其他';
+    }
+
     function classifyByBilling(modelId, meta) {
         // 1. 优先识别中转站原生参数（New API / One API / One Hub 等）
         if (meta && typeof meta === 'object') {
@@ -426,17 +504,19 @@
             }
         }
 
-        // 2. 回退根据模型名关键词识别
-        const id = String(modelId ?? '');
-        if (/按次|计次|次卡|包次|per[-_]?call|\[次\]|\(次\)|-次$/i.test(id)) return '按次';
-        if (/按量|计token|per[-_]?token|\[量\]|\(量\)/i.test(id)) return '按量';
-        if (/公益|免费|:free\b|\bfree\b/i.test(id)) return '免费 / 公益';
+        // 2. 结合用户自建备注与模型名关键词识别
+        const note = getModelNote(modelId);
+        const text = `${String(modelId ?? '')} ${note}`;
+        if (/按次|计次|次卡|包次|\/次|每次|per[-_]?call|\[次\]|\(次\)|【次】|-次$/i.test(text)) return '按次';
+        if (/按量|计token|per[-_]?token|\[量\]|\(量\)|【量】/i.test(text)) return '按量';
+        if (/公益|免费|:free\b|\bfree\b/i.test(text)) return '免费 / 公益';
 
         return '未标注';
     }
 
     function getModelGroupKey(modelId, mode) {
         const meta = getModelMeta(modelId);
+        if (mode === 'model') return classifyByModelFamily(modelId, meta);
         if (mode === 'vendor') return classifyByVendor(modelId, meta);
         if (mode === 'billing') return classifyByBilling(modelId, meta);
         return classifyByPrefix(modelId);
@@ -450,7 +530,7 @@
         }
 
         const groups = Array.from(countMap.entries()).map(([key, count]) => ({ key, count }));
-        const tailKeys = new Set(['其他', '未标注']);
+        const tailKeys = new Set(['多模态 / 工具', '其他', '未标注']);
 
         groups.sort((a, b) => {
             const aTail = tailKeys.has(a.key) ? 1 : 0;
