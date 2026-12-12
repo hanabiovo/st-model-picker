@@ -22,6 +22,13 @@
 - **楼层模型徽章替换**：
   - 自动将 Custom 渠道在聊天楼层时间戳与思考栏旁显示的默认问号图标，替换为「厂商 SVG Logo + 精简型号名」（如 `[四芒星] Argon`、`[星芒] Opus`），手机端点击徽章可弹出完整原始模型 ID，并完整兼容酒馆原生的“显示模型图标”开关。
 
+## 安全与隐私说明
+
+- **不存储任何明文 API Key**：本插件在 SillyTavern 的 `extensionSettings` 及浏览器 `localStorage` 中仅保存中转站地址（Base URL）、模型 ID、自定义备注、星标/分组顺序，以及酒馆原生密钥库分配的密钥 ID（`secretId`）和脱敏标签（如 `sk-...1234`），**绝不会保存、缓存或上传你的明文 API Key**。
+- **完全复用 SillyTavern 原生密钥管理**：API 预设的密钥绑定与切换全部通过你本地 SillyTavern 官方的 Secrets 接口（`/api/secrets/read`、`/api/secrets/write`、`/api/secrets/rotate`）完成，密钥本体始终只保存在你自己的酒馆后端 `secrets.json` 中。
+- **零第三方外联请求**：插件不向任何外部服务器发送任何数据，仅与你当前运行的本地 SillyTavern 服务通信。
+- **源码公开可审计**：插件为纯原生 JavaScript 单文件（`index.js`），无构建混淆、无外部依赖，可随时直接审阅全部逻辑。
+
 ## 安装方式
 
 在 SillyTavern 中打开 **扩展（Extensions）→ 安装扩展（Install Extension）**，填入 `https://github.com/hanabiovo/st-model-picker.git` 即可安装。
