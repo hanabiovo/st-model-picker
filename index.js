@@ -422,11 +422,24 @@
             return 'Claude';
         }
 
-        // Gemini 系列（区分 Pro / Flash / 其余主力系列，不区分版本号）
+        // Gemini 系列（区分 Pro / Flash / Ultra 及 4 代元素代号如 Argon / Carbon / Neon 等，不区分版本号）
         if (/gemini|gemma/.test(combined)) {
             if (/gemma/.test(core)) return 'Gemma';
             if (/flash/.test(core) || /flash/.test(rawLower)) return 'Gemini Flash';
             if (/\bpro\b|-pro\b|_pro\b/.test(core) || /gemini.*pro/.test(rawLower)) return 'Gemini Pro';
+            if (/\bultra\b|-ultra\b|_ultra\b/.test(core)) return 'Gemini Ultra';
+
+            // 识别 Gemini 代号档位（如 gemini-4-argon / gemini-4-carbon / gemini-4-neon 等）
+            const codenameIgnore = new Set([
+                'exp', 'experimental', 'preview', 'latest', 'stable', 'beta', 'alpha',
+                'thinking', 'think', 'vision', 'audio', 'live', 'lite', 'mini', 'nano',
+                'max', 'free', 'vip', 'chat', 'search', 'grounding', 'nothinking', 'high', 'medium', 'low',
+            ]);
+            const codeMatch = core.match(/gemini(?:[-_\s]+\d+(?:\.\d+)?)?[-_\s]+([a-z]{3,14})(?:$|[-_\s\d])/);
+            if (codeMatch && !codenameIgnore.has(codeMatch[1])) {
+                const tier = codeMatch[1].charAt(0).toUpperCase() + codeMatch[1].slice(1);
+                return `Gemini ${tier}`;
+            }
             return 'Gemini';
         }
 
