@@ -26,48 +26,58 @@
     box-sizing: border-box;
 }
 
-/* 顶部轻量搜索栏 */
-.smp_search_bar {
+/* Tab 堆叠栏 */
+.smp_tabs_bar {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 6px 8px;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px 0 8px;
     border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-    background-color: var(--black30a, rgba(0, 0, 0, 0.22));
+    background-color: var(--black30a, rgba(0, 0, 0, 0.18));
 }
 
-.smp_search_icon {
-    font-size: 0.85em;
-    opacity: 0.65;
-    margin-left: 2px;
-    flex-shrink: 0;
-}
-
-.smp_search_input {
-    flex: 1;
+.smp_bar_right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
-    height: 26px;
-    padding: 2px 6px !important;
-    margin: 0 !important;
-    border: none !important;
-    background: transparent !important;
-    color: var(--SmartThemeBodyColor, inherit) !important;
-    font-size: 0.95em;
-    outline: none !important;
-    box-shadow: none !important;
+    padding-bottom: 4px;
 }
 
-.smp_search_input::placeholder {
-    color: var(--SmartThemeEmColor, rgba(255, 255, 255, 0.45));
-    opacity: 0.75;
+.smp_text_btn {
+    flex-shrink: 0;
+    padding: 2px 7px;
+    margin: 0;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.7;
+    font-size: 0.78em;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.smp_text_btn:hover {
+    opacity: 1;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.smp_text_btn.smp_btn_active {
+    opacity: 1;
+    color: var(--SmartThemeQuoteColor, #6aa6ff);
+    border-color: var(--SmartThemeQuoteColor, rgba(106, 166, 255, 0.6));
+    background-color: rgba(106, 166, 255, 0.12);
 }
 
 .smp_icon_btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     margin: 0;
     border: 1px solid transparent;
@@ -86,21 +96,56 @@
     border-color: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
 }
 
-.smp_icon_btn.smp_btn_active {
-    opacity: 1;
-    color: var(--SmartThemeQuoteColor, #6aa6ff);
-    background-color: rgba(255, 255, 255, 0.08);
-}
-
-/* Tab 堆叠栏 */
-.smp_tabs_bar {
+/* 顶部筛选状态条（联动原生输入模型名框） */
+.smp_filter_bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 4px 8px 0 8px;
-    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-    background-color: var(--black30a, rgba(0, 0, 0, 0.14));
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.1));
+    background-color: rgba(240, 180, 41, 0.1);
+    font-size: 0.82em;
+}
+
+.smp_filter_text {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.smp_filter_text i {
+    opacity: 0.75;
+    font-size: 0.9em;
+}
+
+.smp_filter_clear {
+    flex-shrink: 0;
+    padding: 1px 7px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--SmartThemeBodyColor, inherit);
+    font-size: 0.9em;
+    cursor: pointer;
+}
+
+.smp_filter_clear:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.smp_combo_toolbar {
+    padding: 2px 2px 5px 2px;
+}
+
+.smp_btn_full {
+    width: 100%;
+    justify-content: center;
+    padding: 6px 10px;
 }
 
 .smp_tabs {
@@ -164,8 +209,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 45%;
-    padding-bottom: 4px;
+    max-width: 140px;
     font-family: var(--monoFontFamily, monospace);
 }
 

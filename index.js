@@ -19,7 +19,10 @@
         models: [],          // 当前 #model_custom_select 拉取到的模型 ID 列表
         currentUrl: '',      // 当前 #custom_api_url_text 的原始值
         currentModel: '',    // 当前 #custom_model_id 的值
-        query: '',           // 搜索关键字
+        searchActive: false, // 仅当用户在原生 #custom_model_id 手动输入时激活过滤
+        query: '',           // 当前生效的搜索关键字
+        isProgrammaticInput: false,
+        originalDatalistId: null,
         visibleLimit: PAGE_SIZE,
         comboDraft: null,    // { mode: 'create' | 'edit', id?, name, url, model }
         noticeTimer: null,
@@ -225,8 +228,10 @@
         return Array.isArray(list) ? list : [];
     }
 
-    function isPinned(modelId, urlKey = getCurrentUrlKey()) {
-        return getPinnedList(urlKey).includes(modelId);
+    function clearSearchFilter() {
+        state.searchActive = false;
+        state.query = '';
+        state.visibleLimit = PAGE_SIZE;
     }
 
     function togglePin(modelId) {
@@ -364,24 +369,30 @@
         const $select = window.jQuery?.('#model_custom_select');
         const $input = window.jQuery?.('#custom_model_id');
 
-        const hasOption = state.models.includes(id);
-        if ($select?.length && hasOption) {
-            $select.val(id).trigger('change');
-        } else if ($input?.length) {
-            $input.val(id).trigger('input').trigger('change');
-            if ($select?.length) {
-                $select.val('');
+        state.isProgrammaticInput = true;
+        try {
+            const hasOption = state.models.includes(id);
+            if ($select?.length && hasOption) {
+                $select.val(id).trigger('change');
+            } else if ($input?.length) {
+                $input.val(id).trigger('input').trigger('change');
+                if ($select?.length) {
+                    $select.val('');
+                }
+            } else {
+                const inputEl = document.getElementById('custom_model_id');
+                if (inputEl) {
+                    inputEl.value = id;
+                    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
             }
-        } else {
-            const inputEl = document.getElementById('custom_model_id');
-            if (inputEl) {
-                inputEl.value = id;
-                inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-                inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-            }
+        } finally {
+            state.isProgrammaticInput = false;
         }
 
         state.currentModel = id;
+        clearSearchFilter();
         showNotice(`已切换模型：${id}`);
         renderAll();
     }
@@ -396,33 +407,39 @@
         const $model = window.jQuery?.('#custom_model_id');
         const $select = window.jQuery?.('#model_custom_select');
 
-        if ($url?.length) {
-            $url.val(combo.url).trigger('input').trigger('change');
-        } else {
-            const urlEl = document.getElementById('custom_api_url_text');
-            if (urlEl) {
-                urlEl.value = combo.url;
-                urlEl.dispatchEvent(new Event('input', { bubbles: true }));
-                urlEl.dispatchEvent(new Event('change', { bubbles: true }));
+        state.isProgrammaticInput = true;
+        try {
+            if ($url?.length) {
+                $url.val(combo.url).trigger('input').trigger('change');
+            } else {
+                const urlEl = document.getElementById('custom_api_url_text');
+                if (urlEl) {
+                    urlEl.value = combo.url;
+                    urlEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    urlEl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
             }
-        }
 
-        state.currentUrl = combo.url;
+            state.currentUrl = combo.url;
 
-        if (!urlChanged && $select?.length && state.models.includes(combo.model)) {
-            $select.val(combo.model).trigger('change');
-        } else if ($model?.length) {
-            $model.val(combo.model).trigger('input').trigger('change');
-        } else {
-            const modelEl = document.getElementById('custom_model_id');
-            if (modelEl) {
-                modelEl.value = combo.model;
-                modelEl.dispatchEvent(new Event('input', { bubbles: true }));
-                modelEl.dispatchEvent(new Event('change', { bubbles: true }));
+            if (!urlChanged && $select?.length && state.models.includes(combo.model)) {
+                $select.val(combo.model).trigger('change');
+            } else if ($model?.length) {
+                $model.val(combo.model).trigger('input').trigger('change');
+            } else {
+                const modelEl = document.getElementById('custom_model_id');
+                if (modelEl) {
+                    modelEl.value = combo.model;
+                    modelEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    modelEl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
             }
+        } finally {
+            state.isProgrammaticInput = false;
         }
 
         state.currentModel = combo.model;
+        clearSearchFilter();
         if (urlChanged) {
             showNotice(`已切换组合「${combo.name}」（如需拉取新站列表请点 Connect）`, true);
         } else {
@@ -471,16 +488,35 @@
         }
     }
 
-    function applyNativeSelectVisibility() {
+    function applyNativeControlsVisibility() {
         const selectEl = document.getElementById('model_custom_select');
-        if (!selectEl) return;
-        const wrapper = selectEl.closest('.flex-container') || selectEl;
-        wrapper.classList.toggle('smp_native_hidden', Boolean(state.settings.hideNativeSelect));
+        const modelInputEl = document.getElementById('custom_model_id');
+        const hideNative = Boolean(state.settings.hideNativeSelect);
+
+        if (selectEl) {
+            const wrapper = selectEl.closest('.flex-container') || selectEl;
+            wrapper.classList.toggle('smp_native_hidden', hideNative);
+        }
+
+        // 禁用原生 datalist 弹窗，避免遮挡下方 Tab 面板；切回原生时自动恢复
+        if (modelInputEl) {
+            if (hideNative) {
+                const currentList = modelInputEl.getAttribute('list');
+                if (currentList) {
+                    state.originalDatalistId = currentList;
+                    modelInputEl.removeAttribute('list');
+                }
+            } else if (state.originalDatalistId && !modelInputEl.getAttribute('list')) {
+                modelInputEl.setAttribute('list', state.originalDatalistId);
+            }
+        }
+
         if (dom.nativeToggleBtn) {
-            dom.nativeToggleBtn.classList.toggle('smp_btn_active', !state.settings.hideNativeSelect);
-            dom.nativeToggleBtn.title = state.settings.hideNativeSelect
-                ? '显示原生下拉菜单'
-                : '隐藏原生下拉菜单';
+            dom.nativeToggleBtn.classList.toggle('smp_btn_active', !hideNative);
+            dom.nativeToggleBtn.textContent = hideNative ? '原生' : '隐藏原生';
+            dom.nativeToggleBtn.title = hideNative
+                ? '显示酒馆原生模型下拉菜单'
+                : '隐藏酒馆原生模型下拉菜单';
         }
     }
 
@@ -516,7 +552,8 @@
     }
 
     function getFilteredData() {
-        const tokens = parseQueryTokens(state.query);
+        const activeQuery = state.searchActive ? state.query : '';
+        const tokens = parseQueryTokens(activeQuery);
         const pinned = getPinnedList();
         const pinnedSet = new Set(pinned);
         const onlineSet = new Set(state.models);
@@ -546,6 +583,7 @@
 
         return {
             tokens,
+            activeQuery,
             pinnedItems,
             allItems,
             allPinnedCount: allPinnedOnline.length,
@@ -586,21 +624,33 @@
         `;
     }
 
+    function renderFilterBar(data) {
+        if (!dom.filterBar) return;
+        if (!data.tokens.length) {
+            dom.filterBar.classList.add('smp_hidden');
+            dom.filterBar.innerHTML = '';
+            return;
+        }
+        dom.filterBar.classList.remove('smp_hidden');
+        dom.filterBar.innerHTML = `
+            <span class="smp_filter_text">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                正在按「${escapeHtml(data.activeQuery.trim())}」筛选
+            </span>
+            <button type="button" class="smp_filter_clear" data-action="clear-filter">显示全部</button>
+        `;
+    }
+
     function renderAll() {
         if (!state.mounted || !dom.panel) return;
 
         const data = getFilteredData();
 
-        // 更新站点胶囊与清除按钮
         if (dom.urlBadge) {
             dom.urlBadge.textContent = formatUrlShort(state.currentUrl);
             dom.urlBadge.title = state.currentUrl ? `当前中转站：${state.currentUrl}` : '尚未填写 Custom Endpoint (Base URL)';
         }
-        if (dom.clearBtn) {
-            dom.clearBtn.classList.toggle('smp_hidden', !state.query);
-        }
 
-        // 更新 Tab 选中状态与计数角标
         const isSearching = data.tokens.length > 0;
         const tabCounts = {
             pinned: isSearching ? `${data.pinnedItems.length}/${data.totalPinned}` : String(data.totalPinned),
@@ -616,10 +666,10 @@
             if (badge) badge.textContent = tabCounts[tabKey];
         }
 
-        // 渲染列表内容
+        renderFilterBar(data);
         renderList(data);
         renderComboEditor();
-        applyNativeSelectVisibility();
+        applyNativeControlsVisibility();
     }
 
     function renderModelRow(item, tokens, options = {}) {
@@ -712,7 +762,7 @@
                 if (tokens.length && data.allItems.length > 0) {
                     dom.list.innerHTML = `
                         <div class="smp_empty">
-                            <div>星标中没有匹配「${escapeHtml(state.query)}」的模型</div>
+                            <div>星标中没有匹配「${escapeHtml(data.activeQuery.trim())}」的模型</div>
                             <button type="button" class="smp_btn" data-action="switch-tab" data-tab="all">
                                 在「全部」中查看 ${data.allItems.length} 个匹配结果
                             </button>
@@ -753,7 +803,7 @@
                         </div>
                     `;
                 } else {
-                    dom.list.innerHTML = `<div class="smp_empty">没有匹配「${escapeHtml(state.query)}」的模型</div>`;
+                    dom.list.innerHTML = `<div class="smp_empty">没有匹配「${escapeHtml(data.activeQuery.trim())}」的模型</div>`;
                 }
                 return;
             }
@@ -784,17 +834,23 @@
         }
 
         // tab === 'combos'
+        const comboToolbar = `
+            <div class="smp_combo_toolbar">
+                <button type="button" class="smp_btn smp_btn_primary smp_btn_full" data-action="open-new-combo">
+                    <i class="fa-solid fa-plus"></i> 保存当前中转站与模型为组合
+                </button>
+            </div>
+        `;
+
         if (!data.comboItems.length) {
             if (tokens.length) {
-                dom.list.innerHTML = `<div class="smp_empty">没有匹配「${escapeHtml(state.query)}」的组合</div>`;
+                dom.list.innerHTML = `${comboToolbar}<div class="smp_empty">没有匹配「${escapeHtml(data.activeQuery.trim())}」的组合</div>`;
             } else {
                 dom.list.innerHTML = `
+                    ${comboToolbar}
                     <div class="smp_empty">
                         <div>还没有保存任何「中转站 - 模型」组合</div>
-                        <div class="smp_empty_sub">把常用的中转站地址和特定模型存为组合，跨站一键直达</div>
-                        <button type="button" class="smp_btn smp_btn_primary" data-action="open-new-combo">
-                            <i class="fa-solid fa-plus"></i> 保存当前配置为组合
-                        </button>
+                        <div class="smp_empty_sub">保存后可跨中转站一键切换地址与模型</div>
                     </div>
                 `;
             }
@@ -802,9 +858,11 @@
         }
 
         const total = data.comboItems.length;
-        dom.list.innerHTML = data.comboItems
-            .map((combo, idx) => renderComboRow(combo, tokens, idx, total))
-            .join('');
+        dom.list.innerHTML =
+            comboToolbar +
+            data.comboItems
+                .map((combo, idx) => renderComboRow(combo, tokens, idx, total))
+                .join('');
     }
 
     function createPanelElement() {
@@ -812,19 +870,6 @@
         panel.id = 'smp_panel';
         panel.className = 'smp_panel';
         panel.innerHTML = `
-            <div class="smp_search_bar">
-                <i class="fa-solid fa-magnifying-glass smp_search_icon"></i>
-                <input id="smp_search_input" type="text" class="smp_search_input" placeholder="搜索模型或组合（空格分隔多词）..." autocomplete="off">
-                <button type="button" id="smp_search_clear" class="smp_icon_btn smp_hidden" title="清空搜索">
-                    <i class="fa-solid fa-xmark"></i>
-                </button>
-                <button type="button" id="smp_add_combo_btn" class="smp_icon_btn" title="将当前中转站与模型存为组合">
-                    <i class="fa-solid fa-bookmark"></i>
-                </button>
-                <button type="button" id="smp_native_toggle" class="smp_icon_btn" title="显示/隐藏原生下拉菜单">
-                    <i class="fa-solid fa-list-ul"></i>
-                </button>
-            </div>
             <div class="smp_tabs_bar">
                 <div class="smp_tabs" role="tablist">
                     <button type="button" class="smp_tab" data-tab="pinned" role="tab">
@@ -843,8 +888,12 @@
                         <span class="smp_tab_badge">0</span>
                     </button>
                 </div>
-                <span id="smp_url_badge" class="smp_url_badge" title=""></span>
+                <div class="smp_bar_right">
+                    <span id="smp_url_badge" class="smp_url_badge" title=""></span>
+                    <button type="button" id="smp_native_toggle" class="smp_text_btn" title="显示/隐藏原生下拉菜单">原生</button>
+                </div>
             </div>
+            <div id="smp_filter_bar" class="smp_filter_bar smp_hidden"></div>
             <div id="smp_combo_editor" class="smp_combo_editor smp_hidden"></div>
             <div id="smp_notice" class="smp_notice smp_hidden"></div>
             <div id="smp_list" class="smp_list"></div>
@@ -853,54 +902,12 @@
     }
 
     function bindPanelEvents() {
-        dom.searchInput.addEventListener('input', () => {
-            state.query = dom.searchInput.value;
-            state.visibleLimit = PAGE_SIZE;
-            renderAll();
-        });
-
-        dom.searchInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') {
-                if (state.query) {
-                    e.preventDefault();
-                    state.query = '';
-                    dom.searchInput.value = '';
-                    renderAll();
-                }
-            } else if (e.key === 'Enter') {
-                e.preventDefault();
-                const firstRow = dom.list.querySelector('[data-action="select-model"], [data-action="apply-combo"]');
-                firstRow?.click();
-            }
-        });
-
-        dom.clearBtn.addEventListener('click', () => {
-            state.query = '';
-            dom.searchInput.value = '';
-            state.visibleLimit = PAGE_SIZE;
-            renderAll();
-            dom.searchInput.focus();
-        });
-
-        dom.addComboBtn.addEventListener('click', () => {
-            if (state.comboDraft && state.comboDraft.mode === 'create') {
-                closeComboDraft();
-                return;
-            }
-            openComboDraft({
-                mode: 'create',
-                url: state.currentUrl,
-                model: state.currentModel,
-            });
-        });
-
         dom.nativeToggleBtn.addEventListener('click', () => {
             state.settings.hideNativeSelect = !state.settings.hideNativeSelect;
             persistSettings();
-            applyNativeSelectVisibility();
+            applyNativeControlsVisibility();
         });
 
-        // 事件委托：处理 Tab、列表项、组合编辑器内所有操作
         dom.panel.addEventListener('click', (e) => {
             const tabBtn = e.target.closest('.smp_tab[data-tab]');
             if (tabBtn) {
@@ -919,6 +926,11 @@
 
             const action = actionEl.dataset.action;
 
+            if (action === 'clear-filter') {
+                clearSearchFilter();
+                renderAll();
+                return;
+            }
             if (action === 'toggle-pin') {
                 e.stopPropagation();
                 togglePin(actionEl.dataset.model);
@@ -963,6 +975,10 @@
                 return;
             }
             if (action === 'open-new-combo') {
+                if (state.comboDraft && state.comboDraft.mode === 'create') {
+                    closeComboDraft();
+                    return;
+                }
                 openComboDraft({
                     mode: 'create',
                     url: state.currentUrl,
@@ -1049,12 +1065,43 @@
             urlEl.addEventListener('change', syncFromDom);
         }
 
+        // 将原生「输入模型名」框直接作为实时搜索框
         if (modelEl) {
-            modelEl.addEventListener('input', syncFromDom);
+            modelEl.addEventListener('input', (e) => {
+                const val = String(modelEl.value ?? '');
+                state.currentModel = val;
+
+                if (state.isProgrammaticInput || !e.isTrusted) {
+                    renderAll();
+                    return;
+                }
+
+                const trimmed = val.trim();
+                state.query = val;
+                state.searchActive = trimmed.length > 0;
+                state.visibleLimit = PAGE_SIZE;
+
+                // 如果正在星标页搜索且星标 0 命中但全部有命中，自动保留当前 Tab 并在空状态给出快捷跳转
+                renderAll();
+            });
+
+            modelEl.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && state.searchActive) {
+                    e.preventDefault();
+                    clearSearchFilter();
+                    renderAll();
+                } else if (e.key === 'Enter' && state.searchActive) {
+                    const firstRow = dom.list?.querySelector('[data-action="select-model"], [data-action="apply-combo"]');
+                    if (firstRow) {
+                        e.preventDefault();
+                        firstRow.click();
+                    }
+                }
+            });
+
             modelEl.addEventListener('change', syncFromDom);
         }
 
-        // 监听 SillyTavern 设置重载 / 连接配置切换等事件
         const ctx = getContext();
         const eventSource = ctx?.eventSource;
         const eventTypes = ctx?.event_types || ctx?.eventTypes;
@@ -1086,11 +1133,9 @@
         selectWrapper.parentNode.insertBefore(panel, selectWrapper);
 
         dom.panel = panel;
-        dom.searchInput = panel.querySelector('#smp_search_input');
-        dom.clearBtn = panel.querySelector('#smp_search_clear');
-        dom.addComboBtn = panel.querySelector('#smp_add_combo_btn');
         dom.nativeToggleBtn = panel.querySelector('#smp_native_toggle');
         dom.urlBadge = panel.querySelector('#smp_url_badge');
+        dom.filterBar = panel.querySelector('#smp_filter_bar');
         dom.comboEditor = panel.querySelector('#smp_combo_editor');
         dom.notice = panel.querySelector('#smp_notice');
         dom.list = panel.querySelector('#smp_list');
@@ -1100,7 +1145,6 @@
         bindPanelEvents();
         bindSillyTavernHooks();
 
-        // 首次同步：如果当前中转站还没有星标模型，默认切到「全部」更直观
         state.currentUrl = String(document.getElementById('custom_api_url_text')?.value ?? '');
         state.currentModel = String(document.getElementById('custom_model_id')?.value ?? '');
         state.models = readModelsFromNativeSelect();
