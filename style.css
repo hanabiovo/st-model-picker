@@ -103,6 +103,7 @@
 }
 
 .smp_presets_drawer {
+    position: relative;
     display: flex;
     flex-direction: column;
     margin: 0 0 10px 0;
@@ -136,6 +137,7 @@
 
 /* 主面板 */
 .smp_panel {
+    position: relative;
     display: flex;
     flex-direction: column;
     width: 100%;
@@ -518,16 +520,47 @@
     padding: 5px 10px;
 }
 
-/* 提示条 */
+/* 悬浮提示胶囊（脱离文档流，不引起面板高度抖动） */
 .smp_notice {
-    display: flex;
+    position: absolute;
+    left: 50%;
+    bottom: 32px;
+    transform: translateX(-50%);
+    z-index: 12;
+    max-width: calc(100% - 20px);
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
-    padding: 5px 10px;
-    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-    background-color: rgba(106, 166, 255, 0.14);
-    font-size: 0.84em;
+    padding: 5px 12px;
+    border: 1px solid var(--SmartThemeQuoteColor, rgba(106, 166, 255, 0.55));
+    border-radius: 999px;
+    background-color: rgba(20, 24, 34, 0.92);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: var(--SmartThemeBodyColor, #f0f0f0);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    font-size: 0.8em;
+    pointer-events: none;
+    animation: smp_toast_in 0.16s ease-out;
+}
+
+.smp_presets_drawer .smp_notice {
+    bottom: 8px;
+}
+
+.smp_notice.smp_notice_interactive {
+    pointer-events: auto;
+}
+
+@keyframes smp_toast_in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, 6px);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
 }
 
 .smp_notice_text {

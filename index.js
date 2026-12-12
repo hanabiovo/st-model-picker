@@ -1052,6 +1052,7 @@
 
     function renderNoticeInto(el, text, withConnectAction) {
         el.innerHTML = '';
+        el.classList.toggle('smp_notice_interactive', Boolean(withConnectAction));
         const span = document.createElement('span');
         span.className = 'smp_notice_text';
         span.textContent = text;
