@@ -937,3 +937,77 @@
         display: none;
     }
 }
+
+/* 聊天楼层时间戳旁的模型徽章（替换 Custom 渠道问号） */
+.smp_mes_badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 5px;
+    padding: 0 5px;
+    height: 18px;
+    border-radius: 999px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+    background-color: rgba(255, 255, 255, 0.05);
+    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, inherit));
+    font-size: 0.78em;
+    line-height: 1;
+    vertical-align: middle;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.smp_mes_badge:hover {
+    border-color: var(--SmartThemeQuoteColor, rgba(106, 166, 255, 0.55));
+    background-color: rgba(106, 166, 255, 0.14);
+}
+
+.smp_mes_badge .smp_vlogo {
+    width: 11px;
+    height: 11px;
+}
+
+.smp_mes_badge_text {
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.smp_mes_think_icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 4px;
+    vertical-align: middle;
+}
+
+.smp_mes_think_icon .smp_vlogo {
+    width: 12px;
+    height: 12px;
+}
+
+body.no-modelIcons .smp_mes_badge,
+body.no-modelIcons .smp_mes_think_icon {
+    display: none !important;
+}
+
+/* 点击楼层模型徽章后的完整模型名轻气泡（适配手机端无 hover） */
+.smp_mes_popover {
+    position: fixed;
+    z-index: 9999;
+    max-width: calc(100vw - 16px);
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.22));
+    background-color: rgba(18, 22, 32, 0.94);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: var(--SmartThemeBodyColor, #f0f0f0);
+    font-family: var(--monoFontFamily, monospace);
+    font-size: 0.8em;
+    word-break: break-all;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+}

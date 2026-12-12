@@ -63,6 +63,9 @@
         urlSyncTimer: null,
         mounted: false,
         observer: null,
+        chatObserver: null,
+        chatPatchRaf: null,
+        badgePopoverTimer: null,
     };
 
     /** @type {Record<string, HTMLElement | null>} */
@@ -622,6 +625,155 @@
         if (key === 'Mistral') return { logo: VENDOR_SVGS.mistral, text: 'Mistral' };
 
         return { logo: '', text: key };
+    }
+
+    function getCompactBadgeForModel(modelId) {
+        const raw = String(modelId ?? '').trim();
+        if (!raw) return null;
+        const groupKey = classifyByModelFamily(raw, null);
+        const disp = formatGroupDisplay(groupKey, 'model');
+
+        if (groupKey !== '其他' && groupKey !== '多模态 / 工具') {
+            return { logo: disp.logo, text: disp.text };
+        }
+
+        // 未命中主流家族时，展示剥离中转站装饰后的短名，避免显示“其他”
+        const clean = stripModelDecorators(raw) || raw;
+        const shortText = clean.length > 18 ? `${clean.slice(0, 17)}…` : clean;
+        return { logo: '', text: shortText };
+    }
+
+    function showMessageModelPopover(anchorEl, fullModel, apiName) {
+        let pop = document.getElementById('smp_mes_popover');
+        if (!pop) {
+            pop = document.createElement('div');
+            pop.id = 'smp_mes_popover';
+            pop.className = 'smp_mes_popover smp_hidden';
+            document.body.appendChild(pop);
+        }
+
+        clearTimeout(state.badgePopoverTimer);
+        pop.textContent = fullModel || apiName || '';
+        pop.classList.remove('smp_hidden');
+
+        const rect = anchorEl.getBoundingClientRect();
+        const popRect = pop.getBoundingClientRect();
+        let left = rect.left + rect.width / 2 - popRect.width / 2;
+        left = Math.max(8, Math.min(left, window.innerWidth - popRect.width - 8));
+        let top = rect.top - popRect.height - 6;
+        if (top < 8) top = rect.bottom + 6;
+
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+
+        state.badgePopoverTimer = setTimeout(() => {
+            pop.classList.add('smp_hidden');
+        }, 2600);
+    }
+
+    function patchMessageElementIcon(mesEl, chatList) {
+        if (!mesEl) return;
+        const mesIdStr = mesEl.getAttribute('mesid');
+        if (mesIdStr === null) return;
+        const mesData = Array.isArray(chatList) ? chatList[Number(mesIdStr)] : null;
+        const extra = mesData?.extra;
+        if (!extra || extra.api !== 'custom' || !extra.model) return;
+
+        const modelId = String(extra.model).trim();
+        const badgeInfo = getCompactBadgeForModel(modelId);
+        if (!badgeInfo) return;
+
+        // 1) 替换时间戳旁的问号为「厂商 Logo + 精简型号名」
+        const tsIcon = mesEl.querySelector('.timestamp-icon');
+        if (tsIcon && tsIcon.getAttribute('data-smp-model') !== modelId) {
+            const badge = document.createElement('span');
+            badge.className = 'smp_mes_badge timestamp-icon';
+            badge.setAttribute('data-smp-badge', '1');
+            badge.setAttribute('data-smp-model', modelId);
+            badge.title = `custom - ${modelId}（点击查看完整模型名）`;
+            badge.innerHTML = `${badgeInfo.logo}<span class="smp_mes_badge_text">${escapeHtml(badgeInfo.text)}</span>`;
+            tsIcon.replaceWith(badge);
+        }
+
+        // 2) 替换思考折叠栏前的问号为纯厂商小 Logo（若有）
+        const thinkIcon = mesEl.querySelector('.thinking-icon');
+        if (thinkIcon && badgeInfo.logo && thinkIcon.getAttribute('data-smp-model') !== modelId) {
+            const mini = document.createElement('span');
+            mini.className = 'smp_mes_think_icon thinking-icon';
+            mini.setAttribute('data-smp-badge', '1');
+            mini.setAttribute('data-smp-model', modelId);
+            mini.title = `custom - ${modelId}`;
+            mini.innerHTML = badgeInfo.logo;
+            thinkIcon.replaceWith(mini);
+        }
+    }
+
+    function patchAllChatIcons() {
+        const chatEl = document.getElementById('chat');
+        if (!chatEl) return;
+        const ctx = getContext();
+        const chatList = Array.isArray(ctx?.chat) ? ctx.chat : [];
+        if (!chatList.length) return;
+
+        const nodes = chatEl.querySelectorAll('.mes[mesid]');
+        for (const mesEl of nodes) {
+            patchMessageElementIcon(mesEl, chatList);
+        }
+    }
+
+    function schedulePatchChatIcons() {
+        if (state.chatPatchRaf) return;
+        state.chatPatchRaf = requestAnimationFrame(() => {
+            state.chatPatchRaf = null;
+            patchAllChatIcons();
+        });
+    }
+
+    function bindChatIconPatcher() {
+        const chatEl = document.getElementById('chat');
+        if (!chatEl || state.chatObserver) return;
+
+        state.chatObserver = new MutationObserver(() => {
+            schedulePatchChatIcons();
+        });
+        state.chatObserver.observe(chatEl, { childList: true, subtree: true });
+
+        chatEl.addEventListener('click', (e) => {
+            const badge = e.target.closest('.smp_mes_badge[data-smp-model]');
+            if (!badge) return;
+            e.stopPropagation();
+            showMessageModelPopover(badge, badge.getAttribute('data-smp-model'), 'custom');
+        });
+
+        document.addEventListener('pointerdown', (e) => {
+            const pop = document.getElementById('smp_mes_popover');
+            if (!pop || pop.classList.contains('smp_hidden')) return;
+            if (!e.target.closest('.smp_mes_badge') && !e.target.closest('#smp_mes_popover')) {
+                pop.classList.add('smp_hidden');
+            }
+        });
+
+        const ctx = getContext();
+        const eventSource = ctx?.eventSource;
+        const eventTypes = ctx?.event_types || ctx?.eventTypes;
+        if (eventSource && eventTypes) {
+            const chatEvents = [
+                eventTypes.CHAT_CHANGED,
+                eventTypes.MESSAGE_RECEIVED,
+                eventTypes.MESSAGE_UPDATED,
+                eventTypes.MESSAGE_SWIPED,
+                eventTypes.CHARACTER_MESSAGE_RENDERED,
+                eventTypes.MORE_MESSAGES_LOADED,
+            ].filter(Boolean);
+
+            for (const evt of chatEvents) {
+                eventSource.on(evt, () => {
+                    setTimeout(schedulePatchChatIcons, 80);
+                });
+            }
+        }
+
+        schedulePatchChatIcons();
     }
 
     function buildGroups(models, mode) {
@@ -2009,6 +2161,7 @@
 
         bindPanelEvents();
         bindSillyTavernHooks();
+        bindChatIconPatcher();
 
         state.currentUrl = String(document.getElementById('custom_api_url_text')?.value ?? '');
         state.currentModel = String(document.getElementById('custom_model_id')?.value ?? '');
