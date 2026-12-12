@@ -8,6 +8,119 @@
     display: none !important;
 }
 
+/* 模型名输入框左侧刷新按钮 */
+.smp_model_input_row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+}
+
+.smp_model_input_row #custom_model_id {
+    flex: 1;
+    min-width: 0;
+}
+
+.smp_refresh_btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    margin: 0;
+    flex-shrink: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.smp_refresh_btn.smp_spinning i {
+    animation: smp_spin 0.85s linear infinite;
+}
+
+@keyframes smp_spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* API 大标题行 + 右侧「已保存的 API 预设」按钮与抽屉 */
+.smp_api_title_row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.smp_api_title_row #title_api {
+    margin: 0;
+}
+
+.smp_presets_btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    margin: 0;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
+    border-radius: 6px;
+    background-color: var(--black30a, rgba(0, 0, 0, 0.22));
+    color: var(--SmartThemeBodyColor, inherit);
+    font-size: 0.82em;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.smp_presets_btn:hover,
+.smp_presets_btn.smp_presets_btn_open {
+    border-color: var(--SmartThemeQuoteColor, #6aa6ff);
+    background-color: rgba(106, 166, 255, 0.14);
+}
+
+.smp_presets_btn .smp_chevron {
+    font-size: 0.8em;
+    opacity: 0.72;
+}
+
+.smp_presets_drawer {
+    display: flex;
+    flex-direction: column;
+    margin: 0 0 10px 0;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
+    border-radius: 8px;
+    background-color: var(--SmartThemeBlurTintColor, rgba(20, 20, 24, 0.72));
+    color: var(--SmartThemeBodyColor, #e5e5e5);
+    overflow: hidden;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+    font-size: 0.9em;
+}
+
+.smp_presets_drawer * {
+    box-sizing: border-box;
+}
+
+.smp_drawer_header {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
+    background-color: var(--black30a, rgba(0, 0, 0, 0.18));
+}
+
+.smp_drawer_list {
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+/* 主面板 */
 .smp_panel {
     display: flex;
     flex-direction: column;
@@ -26,74 +139,162 @@
     box-sizing: border-box;
 }
 
-/* Tab 堆叠栏 */
+/* Tab 堆叠栏（左侧固定主 Tab + 中间可横向滚动分类子 Tab + 最右侧分类切换） */
 .smp_tabs_bar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5px 8px 0 8px;
+    gap: 4px;
+    padding: 5px 6px 0 6px;
     border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
     background-color: var(--black30a, rgba(0, 0, 0, 0.18));
+    min-width: 0;
 }
 
-.smp_bar_right {
+.smp_tabs_primary {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding-bottom: 4px;
+    gap: 2px;
+    flex-shrink: 0;
 }
 
-.smp_text_btn {
-    flex-shrink: 0;
-    padding: 2px 7px;
+.smp_tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 8px 6px 8px;
     margin: 0;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
-    border-radius: 4px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 5px 5px 0 0;
     background: transparent;
     color: var(--SmartThemeBodyColor, inherit);
-    opacity: 0.7;
-    font-size: 0.78em;
-    line-height: 1.4;
+    opacity: 0.68;
+    font-size: 0.88em;
     cursor: pointer;
-    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+    white-space: nowrap;
+    transition: opacity 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.smp_text_btn:hover {
+.smp_tab:hover {
+    opacity: 0.95;
+    background-color: rgba(255, 255, 255, 0.05);
+}
+
+.smp_tab.smp_tab_active {
     opacity: 1;
-    background-color: rgba(255, 255, 255, 0.08);
+    font-weight: 600;
+    border-bottom-color: var(--SmartThemeQuoteColor, #6aa6ff);
+    background-color: rgba(255, 255, 255, 0.06);
 }
 
-.smp_text_btn.smp_btn_active {
-    opacity: 1;
-    color: var(--SmartThemeQuoteColor, #6aa6ff);
-    border-color: var(--SmartThemeQuoteColor, rgba(106, 166, 255, 0.6));
-    background-color: rgba(106, 166, 255, 0.12);
+.smp_tab.smp_tab_expanded:not(.smp_tab_active) {
+    opacity: 0.9;
+    background-color: rgba(255, 255, 255, 0.03);
 }
 
-.smp_icon_btn {
+.smp_tab_star_only .fa-star {
+    color: #f0b429;
+}
+
+.smp_tab_badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    margin: 0;
-    border: 1px solid transparent;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--SmartThemeBodyColor, inherit);
-    opacity: 0.72;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background-color 0.15s ease, opacity 0.15s ease, border-color 0.15s ease;
+    min-width: 17px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.1);
+    font-size: 0.8em;
+    font-weight: 500;
+    line-height: 1;
 }
 
-.smp_icon_btn:hover {
+/* 可横向滚动的自动分类子 Tab 区域 */
+.smp_subtabs_scroll {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0 4px 4px 4px;
+    border-left: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.smp_subtabs_scroll::-webkit-scrollbar {
+    display: none;
+}
+
+.smp_subtab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    margin: 0;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.04);
+    color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.78;
+    font-size: 0.8em;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.smp_subtab:hover {
     opacity: 1;
-    background-color: rgba(255, 255, 255, 0.08);
-    border-color: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+    background-color: rgba(255, 255, 255, 0.09);
+}
+
+.smp_subtab.smp_subtab_active {
+    opacity: 1;
+    font-weight: 600;
+    border-color: var(--SmartThemeQuoteColor, #6aa6ff);
+    background-color: rgba(106, 166, 255, 0.2);
+}
+
+.smp_subtab_label {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 最右侧分类方式切换按钮 */
+.smp_mode_btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    margin: 0 0 4px 0;
+    flex-shrink: 0;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
+    border-radius: 5px;
+    background-color: rgba(255, 255, 255, 0.05);
+    color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.82;
+    font-size: 0.78em;
+    line-height: 1.35;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.smp_mode_btn:hover {
+    opacity: 1;
+    border-color: var(--SmartThemeQuoteColor, #6aa6ff);
+    background-color: rgba(106, 166, 255, 0.14);
+}
+
+.smp_mode_btn i {
+    font-size: 0.9em;
+    opacity: 0.78;
 }
 
 /* 顶部筛选状态条（联动原生输入模型名框） */
@@ -138,82 +339,7 @@
     background-color: rgba(255, 255, 255, 0.1);
 }
 
-.smp_combo_toolbar {
-    padding: 2px 2px 5px 2px;
-}
-
-.smp_btn_full {
-    width: 100%;
-    justify-content: center;
-    padding: 6px 10px;
-}
-
-.smp_tabs {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-}
-
-.smp_tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 5px 9px 6px 9px;
-    margin: 0;
-    border: none;
-    border-bottom: 2px solid transparent;
-    border-radius: 5px 5px 0 0;
-    background: transparent;
-    color: var(--SmartThemeBodyColor, inherit);
-    opacity: 0.68;
-    font-size: 0.88em;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: opacity 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.smp_tab:hover {
-    opacity: 0.95;
-    background-color: rgba(255, 255, 255, 0.05);
-}
-
-.smp_tab.smp_tab_active {
-    opacity: 1;
-    font-weight: 600;
-    border-bottom-color: var(--SmartThemeQuoteColor, #6aa6ff);
-    background-color: rgba(255, 255, 255, 0.06);
-}
-
-.smp_tab .fa-star {
-    color: #f0b429;
-}
-
-.smp_tab_badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 16px;
-    padding: 0 5px;
-    border-radius: 999px;
-    background-color: rgba(255, 255, 255, 0.1);
-    font-size: 0.82em;
-    font-weight: 500;
-    line-height: 1;
-}
-
-.smp_url_badge {
-    font-size: 0.78em;
-    opacity: 0.6;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 140px;
-    font-family: var(--monoFontFamily, monospace);
-}
-
-/* 组合内联编辑器 */
+/* 内联编辑器（组合保存 / 长按模型备注） */
 .smp_combo_editor {
     display: flex;
     flex-direction: column;
@@ -227,11 +353,35 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
 }
 
 .smp_editor_title {
-    font-size: 0.88em;
+    font-size: 0.86em;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.smp_note_target {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8em;
+    opacity: 0.72;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.smp_note_input_row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.smp_note_input_row .smp_editor_input {
+    flex: 1;
+    min-width: 0;
 }
 
 .smp_editor_fields {
@@ -263,6 +413,30 @@
     gap: 6px;
 }
 
+.smp_icon_btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.72;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease, opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.smp_icon_btn:hover {
+    opacity: 1;
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+}
+
 .smp_btn {
     display: inline-flex;
     align-items: center;
@@ -274,6 +448,7 @@
     color: var(--SmartThemeBodyColor, inherit);
     font-size: 0.85em;
     cursor: pointer;
+    white-space: nowrap;
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
@@ -289,6 +464,12 @@
 
 .smp_btn_primary:hover {
     background-color: rgba(106, 166, 255, 0.28);
+}
+
+.smp_btn_full {
+    width: 100%;
+    justify-content: center;
+    padding: 5px 10px;
 }
 
 /* 提示条 */
@@ -342,6 +523,8 @@
     border-radius: 6px;
     border: 1px solid transparent;
     cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
     transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
@@ -381,12 +564,19 @@
     color: #f0b429;
 }
 
-.smp_row_main {
+.smp_row_body {
     flex: 1;
     min-width: 0;
     display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.smp_row_main {
+    display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
 }
 
 .smp_model_name {
@@ -395,6 +585,16 @@
     white-space: nowrap;
     font-family: var(--monoFontFamily, monospace);
     font-size: 0.92em;
+}
+
+.smp_model_note {
+    font-size: 0.78em;
+    color: var(--SmartThemeEmColor, rgba(255, 255, 255, 0.65));
+    opacity: 0.82;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.25;
 }
 
 .smp_tag {
@@ -461,12 +661,12 @@
     color: #ff6b6b;
 }
 
-/* 组合卡片 */
+/* 组合卡片（在顶部 API 预设抽屉中） */
 .smp_combo_card {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 9px;
+    padding: 6px 8px;
     border-radius: 6px;
     border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.1));
     background-color: rgba(255, 255, 255, 0.03);
@@ -503,7 +703,7 @@
 .smp_combo_meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 10px;
+    gap: 3px 10px;
     font-size: 0.8em;
     opacity: 0.75;
     font-family: var(--monoFontFamily, monospace);
@@ -521,6 +721,61 @@
     font-size: 0.88em;
     opacity: 0.7;
     margin-right: 2px;
+}
+
+/* 底部轻状态栏 */
+.smp_footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.1));
+    background-color: var(--black30a, rgba(0, 0, 0, 0.14));
+    font-size: 0.78em;
+}
+
+.smp_url_badge {
+    flex: 1;
+    min-width: 0;
+    opacity: 0.62;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--monoFontFamily, monospace);
+}
+
+.smp_footer_tip {
+    flex-shrink: 0;
+    opacity: 0.45;
+    white-space: nowrap;
+}
+
+.smp_text_btn {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    margin: 0;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.68;
+    font-size: 0.95em;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.smp_text_btn:hover {
+    opacity: 1;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.smp_text_btn.smp_btn_active {
+    opacity: 1;
+    color: var(--SmartThemeQuoteColor, #6aa6ff);
+    border-color: var(--SmartThemeQuoteColor, rgba(106, 166, 255, 0.6));
+    background-color: rgba(106, 166, 255, 0.12);
 }
 
 /* 分隔线 & 加载更多 & 空状态 */
@@ -566,7 +821,7 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 18px 12px;
+    padding: 16px 12px;
     text-align: center;
     font-size: 0.88em;
     opacity: 0.8;
@@ -584,13 +839,13 @@
     padding: 0 1px;
 }
 
-/* 触屏/窄屏下操作按钮常显 */
+/* 触屏/窄屏适配 */
 @media (hover: none), (max-width: 640px) {
     .smp_row_actions {
         opacity: 0.9;
     }
 
-    .smp_url_badge {
+    .smp_footer_tip {
         display: none;
     }
 }

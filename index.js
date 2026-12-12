@@ -5,27 +5,46 @@
     const STORAGE_BACKUP_KEY = 'st_model_picker_backup_v1';
     const PAGE_SIZE = 120;
     const EMPTY_URL_KEY = '__no_url__';
+    const LONG_PRESS_MS = 450;
+    const SEARCH_PLACEHOLDER = '输入模型 ID 或关键词实时搜索（空格分隔多词）';
+
+    const GROUP_MODES = [
+        { key: 'prefix', label: '前缀', title: '按模型名前缀分组（如 [前缀] / 厂商/）' },
+        { key: 'vendor', label: '厂商', title: '按模型厂商/渠道分组（Claude / Gemini / GPT / DeepSeek 等）' },
+        { key: 'billing', label: '计费', title: '按计费方式分组（优先读取中转站原生参数，回退模型名识别）' },
+    ];
 
     const DEFAULT_SETTINGS = {
-        version: 1,
-        activeTab: 'pinned', // 'pinned' | 'all' | 'combos'
+        version: 2,
+        activeTab: 'pinned',   // 'pinned' | 'all'
+        groupMode: 'prefix',   // 'prefix' | 'vendor' | 'billing'
+        activeGroup: '__all__',
         hideNativeSelect: true,
-        pinnedByUrl: {},     // Record<normalizedUrl, string[]>
-        combos: [],          // Array<{ id, name, url, model, createdAt }>
+        pinnedByUrl: {},       // Record<normalizedUrl, string[]>
+        notesByUrl: {},        // Record<normalizedUrl, Record<modelId, string>>
+        combos: [],            // Array<{ id, name, url, model, createdAt }>
     };
 
     const state = {
         settings: cloneDefaultSettings(),
-        models: [],          // 当前 #model_custom_select 拉取到的模型 ID 列表
-        currentUrl: '',      // 当前 #custom_api_url_text 的原始值
-        currentModel: '',    // 当前 #custom_model_id 的值
-        searchActive: false, // 仅当用户在原生 #custom_model_id 手动输入时激活过滤
-        query: '',           // 当前生效的搜索关键字
+        models: [],            // 当前 #model_custom_select 拉取到的模型 ID 列表
+        modelMetaByUrl: {},    // Record<normalizedUrl, Record<modelId, object>>
+        currentUrl: '',        // 当前 #custom_api_url_text 的原始值
+        currentModel: '',      // 当前 #custom_model_id 的值
+        searchActive: false,   // 仅当用户在原生 #custom_model_id 手动输入时激活过滤
+        query: '',
         isProgrammaticInput: false,
         originalDatalistId: null,
+        originalPlaceholder: null,
         visibleLimit: PAGE_SIZE,
-        comboDraft: null,    // { mode: 'create' | 'edit', id?, name, url, model }
+        presetsDrawerOpen: false,
+        comboDraft: null,      // { mode: 'create' | 'edit', id?, name, url, model }
+        noteDraft: null,       // { modelId, text }
+        suppressClickUntil: 0,
+        refreshing: false,
+        refreshTimer: null,
         noticeTimer: null,
+        drawerNoticeTimer: null,
         urlSyncTimer: null,
         mounted: false,
         observer: null,
@@ -38,8 +57,11 @@
         return {
             version: DEFAULT_SETTINGS.version,
             activeTab: DEFAULT_SETTINGS.activeTab,
+            groupMode: DEFAULT_SETTINGS.groupMode,
+            activeGroup: DEFAULT_SETTINGS.activeGroup,
             hideNativeSelect: DEFAULT_SETTINGS.hideNativeSelect,
             pinnedByUrl: {},
+            notesByUrl: {},
             combos: [],
         };
     }
@@ -148,8 +170,14 @@
         const base = cloneDefaultSettings();
         if (!raw || typeof raw !== 'object') return base;
 
-        if (['pinned', 'all', 'combos'].includes(raw.activeTab)) {
+        if (raw.activeTab === 'pinned' || raw.activeTab === 'all') {
             base.activeTab = raw.activeTab;
+        }
+        if (GROUP_MODES.some(m => m.key === raw.groupMode)) {
+            base.groupMode = raw.groupMode;
+        }
+        if (typeof raw.activeGroup === 'string' && raw.activeGroup) {
+            base.activeGroup = raw.activeGroup;
         }
         if (typeof raw.hideNativeSelect === 'boolean') {
             base.hideNativeSelect = raw.hideNativeSelect;
@@ -167,6 +195,18 @@
                         }
                     }
                     if (deduped.length) base.pinnedByUrl[k] = deduped;
+                }
+            }
+        }
+        if (raw.notesByUrl && typeof raw.notesByUrl === 'object') {
+            for (const [urlKey, map] of Object.entries(raw.notesByUrl)) {
+                if (map && typeof map === 'object') {
+                    const cleaned = {};
+                    for (const [mId, note] of Object.entries(map)) {
+                        const text = String(note ?? '').trim();
+                        if (mId && text) cleaned[mId] = text;
+                    }
+                    if (Object.keys(cleaned).length) base.notesByUrl[urlKey] = cleaned;
                 }
             }
         }
@@ -228,6 +268,202 @@
         return Array.isArray(list) ? list : [];
     }
 
+    function getModelNote(modelId, urlKey = getCurrentUrlKey()) {
+        return state.settings.notesByUrl[urlKey]?.[modelId] || '';
+    }
+
+    function setModelNote(modelId, noteText, urlKey = getCurrentUrlKey()) {
+        const id = String(modelId ?? '').trim();
+        if (!id) return;
+        const text = String(noteText ?? '').trim();
+        if (!state.settings.notesByUrl[urlKey] || typeof state.settings.notesByUrl[urlKey] !== 'object') {
+            state.settings.notesByUrl[urlKey] = {};
+        }
+        if (text) {
+            state.settings.notesByUrl[urlKey][id] = text;
+            showNotice(`已保存备注：${id}`);
+        } else {
+            delete state.settings.notesByUrl[urlKey][id];
+            if (!Object.keys(state.settings.notesByUrl[urlKey]).length) {
+                delete state.settings.notesByUrl[urlKey];
+            }
+            showNotice(`已清除备注：${id}`);
+        }
+        persistSettings();
+        renderAll();
+    }
+
+    function getModelMeta(modelId, urlKey = getCurrentUrlKey()) {
+        return state.modelMetaByUrl[urlKey]?.[modelId] || null;
+    }
+
+    /* ---------------- 旁路采集 /api/backends/chat-completions/status 原生模型元数据 ---------------- */
+
+    function installFetchSniffer() {
+        if (window.__smpFetchSnifferInstalled || typeof window.fetch !== 'function') return;
+        window.__smpFetchSnifferInstalled = true;
+        const origFetch = window.fetch.bind(window);
+
+        window.fetch = async function (...args) {
+            const response = await origFetch(...args);
+            try {
+                const req = args[0];
+                const url = typeof req === 'string' ? req : (req?.url || '');
+                if (url.includes('/api/backends/chat-completions/status') && response.ok) {
+                    const cloned = response.clone();
+                    cloned.json().then((payload) => {
+                        if (!payload || !Array.isArray(payload.data)) return;
+                        const urlEl = document.getElementById('custom_api_url_text');
+                        const urlKey = normalizeUrl(urlEl?.value ?? state.currentUrl);
+                        const map = {};
+                        for (const item of payload.data) {
+                            if (item && typeof item === 'object' && item.id) {
+                                map[String(item.id)] = item;
+                            }
+                        }
+                        state.modelMetaByUrl[urlKey] = map;
+                        if (state.mounted) renderAll();
+                    }).catch(() => {});
+                }
+            } catch {
+                // ignore sniffer errors
+            }
+            return response;
+        };
+    }
+
+    /* ---------------- 自动分类逻辑（前缀 / 厂商渠道 / 计费方式） ---------------- */
+
+    function classifyByPrefix(modelId) {
+        const id = String(modelId ?? '').trim();
+
+        // 1. 方括号/中文括号前缀，如 [太子]xxx / 【官转】xxx
+        const bracketMatch = id.match(/^[\[【(（]([^\]】)）]{1,18})[\]】)）]/);
+        if (bracketMatch) {
+            return bracketMatch[1].trim();
+        }
+
+        // 2. 斜杠命名空间，如 anthropic/claude-3.7 / google/gemini-2.5
+        const slashIdx = id.indexOf('/');
+        if (slashIdx > 0 && slashIdx <= 24) {
+            return id.slice(0, slashIdx).trim();
+        }
+
+        // 3. 冒号前缀，如 custom:xxx
+        const colonIdx = id.indexOf(':');
+        if (colonIdx > 0 && colonIdx <= 18) {
+            return id.slice(0, colonIdx).trim();
+        }
+
+        // 4. 连字符/下划线首段，如 gpt-4o -> gpt, gemini-2.5 -> gemini
+        const segMatch = id.match(/^([a-zA-Z0-9\u4e00-\u9fa5]{2,16})[-_.]/);
+        if (segMatch) {
+            return segMatch[1].toLowerCase();
+        }
+
+        return '其他';
+    }
+
+    function classifyByVendor(modelId, meta) {
+        const idLower = String(modelId ?? '').toLowerCase();
+        const owned = String(meta?.owned_by || meta?.provider || meta?.vendor || '').toLowerCase();
+        const combined = `${idLower} ${owned}`;
+
+        if (/claude|anthropic/.test(combined)) return 'Claude';
+        if (/gemini|imagen|veo|palm|gemma|google|vertex/.test(combined)) return 'Gemini';
+        if (/\bgpt\b|gpt-|chatgpt|\bo[134]\b|\bo[134]-|openai|dall-e|whisper|tts-|text-embedding/.test(combined)) return 'GPT / OpenAI';
+        if (/deepseek/.test(combined)) return 'DeepSeek';
+        if (/grok|xai|x-ai/.test(combined)) return 'Grok';
+        if (/qwen|qwq|tongyi|alibaba/.test(combined)) return 'Qwen';
+        if (/llama|meta-llama/.test(combined)) return 'Llama';
+        if (/mistral|mixtral|codestral|pixtral/.test(combined)) return 'Mistral';
+        if (/glm|chatglm|zhipu/.test(combined)) return 'GLM';
+        if (/kimi|moonshot/.test(combined)) return 'Kimi';
+        if (/doubao|volc|bytedance|skylark/.test(combined)) return '豆包';
+        if (/minimax|abab/.test(combined)) return 'MiniMax';
+        if (/yi-|01-ai/.test(combined)) return 'Yi';
+        if (/command|cohere/.test(combined)) return 'Cohere';
+
+        if (owned && !['custom', 'system', 'openai-compatible', 'one-api', 'new-api', 'unknown', 'default'].includes(owned)) {
+            return owned;
+        }
+        return '其他';
+    }
+
+    function classifyByBilling(modelId, meta) {
+        // 1. 优先识别中转站原生参数（New API / One API / One Hub 等）
+        if (meta && typeof meta === 'object') {
+            const qt = meta.quota_type ?? meta.billing_type ?? meta.charge_type ?? meta.pricing_type;
+            if (qt === 1 || qt === '1' || /per[_-]?call|fixed|times|count|按次/i.test(String(qt ?? ''))) {
+                return '按次';
+            }
+            if (qt === 0 || qt === '0' || /token|usage|ratio|按量/i.test(String(qt ?? ''))) {
+                return '按量';
+            }
+            if (typeof meta.model_price === 'number' && meta.model_price > 0) {
+                return '按次';
+            }
+            if (typeof meta.model_ratio === 'number' && meta.model_ratio > 0) {
+                return '按量';
+            }
+            if (meta.pricing && typeof meta.pricing === 'object') {
+                const p = meta.pricing;
+                if (Number(p.request) > 0 && !(Number(p.prompt) > 0 || Number(p.completion) > 0)) {
+                    return '按次';
+                }
+                if (Number(p.prompt) === 0 && Number(p.completion) === 0 && !(Number(p.request) > 0)) {
+                    return '免费';
+                }
+                if (Number(p.prompt) > 0 || Number(p.completion) > 0) {
+                    return '按量';
+                }
+            }
+            if (Array.isArray(meta.tags)) {
+                const tagStr = meta.tags.join(' ');
+                if (/按次|计次|次卡/i.test(tagStr)) return '按次';
+                if (/按量|token/i.test(tagStr)) return '按量';
+                if (/免费|公益|free/i.test(tagStr)) return '免费';
+            }
+        }
+
+        // 2. 回退根据模型名关键词识别
+        const id = String(modelId ?? '');
+        if (/按次|计次|次卡|包次|per[-_]?call|\[次\]|\(次\)|-次$/i.test(id)) return '按次';
+        if (/按量|计token|per[-_]?token|\[量\]|\(量\)/i.test(id)) return '按量';
+        if (/公益|免费|:free\b|\bfree\b/i.test(id)) return '免费 / 公益';
+
+        return '未标注';
+    }
+
+    function getModelGroupKey(modelId, mode) {
+        const meta = getModelMeta(modelId);
+        if (mode === 'vendor') return classifyByVendor(modelId, meta);
+        if (mode === 'billing') return classifyByBilling(modelId, meta);
+        return classifyByPrefix(modelId);
+    }
+
+    function buildGroups(models, mode) {
+        const countMap = new Map();
+        for (const id of models) {
+            const key = getModelGroupKey(id, mode);
+            countMap.set(key, (countMap.get(key) || 0) + 1);
+        }
+
+        const groups = Array.from(countMap.entries()).map(([key, count]) => ({ key, count }));
+        const tailKeys = new Set(['其他', '未标注']);
+
+        groups.sort((a, b) => {
+            const aTail = tailKeys.has(a.key) ? 1 : 0;
+            const bTail = tailKeys.has(b.key) ? 1 : 0;
+            if (aTail !== bTail) return aTail - bTail;
+            if (b.count !== a.count) return b.count - a.count;
+            return a.key.localeCompare(b.key);
+        });
+        return groups;
+    }
+
+    /* ---------------- 数据操作 ---------------- */
+
     function clearSearchFilter() {
         state.searchActive = false;
         state.query = '';
@@ -270,18 +506,58 @@
         renderAll();
     }
 
+    function cycleGroupMode() {
+        const idx = GROUP_MODES.findIndex(m => m.key === state.settings.groupMode);
+        const next = GROUP_MODES[(idx + 1) % GROUP_MODES.length];
+        state.settings.groupMode = next.key;
+        state.settings.activeGroup = '__all__';
+        state.visibleLimit = PAGE_SIZE;
+        persistSettings();
+        showNotice(`分类方式已切换：按${next.label}`);
+        renderAll();
+    }
+
+    function openNoteDraft(modelId) {
+        const id = String(modelId ?? '').trim();
+        if (!id) return;
+        state.noteDraft = {
+            modelId: id,
+            text: getModelNote(id),
+        };
+        renderNoteEditor();
+        requestAnimationFrame(() => {
+            const input = dom.noteEditor?.querySelector('#smp_note_input');
+            input?.focus();
+            input?.select();
+        });
+    }
+
+    function closeNoteDraft() {
+        state.noteDraft = null;
+        renderNoteEditor();
+    }
+
+    function saveNoteFromDraft() {
+        if (!state.noteDraft) return;
+        const input = dom.noteEditor?.querySelector('#smp_note_input');
+        const text = String(input?.value ?? '');
+        const modelId = state.noteDraft.modelId;
+        state.noteDraft = null;
+        setModelNote(modelId, text);
+    }
+
     function saveComboFromDraft() {
         if (!state.comboDraft) return;
-        const nameInput = dom.panel?.querySelector('#smp_combo_name');
-        const urlInput = dom.panel?.querySelector('#smp_combo_url');
-        const modelInput = dom.panel?.querySelector('#smp_combo_model');
+        const nameInput = dom.presetsDrawer?.querySelector('#smp_combo_name');
+        const urlInput = dom.presetsDrawer?.querySelector('#smp_combo_url');
+        const modelInput = dom.presetsDrawer?.querySelector('#smp_combo_model');
 
         const url = String(urlInput?.value ?? state.comboDraft.url ?? '').trim();
         const model = String(modelInput?.value ?? state.comboDraft.model ?? '').trim();
         const name = String(nameInput?.value ?? '').trim() || `${getUrlHostLabel(url)} · ${model}`;
 
         if (!model) {
-            showNotice('请先填写或选择一个模型 ID');
+            showDrawerNotice('请先填写或选择一个模型 ID');
             return;
         }
 
@@ -291,7 +567,7 @@
                 target.name = name;
                 target.url = url;
                 target.model = model;
-                showNotice(`已更新组合：${name}`);
+                showDrawerNotice(`已更新预设：${name}`);
             }
         } else {
             const normUrl = normalizeUrl(url);
@@ -301,7 +577,7 @@
             if (existing) {
                 existing.name = name;
                 existing.url = url;
-                showNotice(`已更新同配置组合：${name}`);
+                showDrawerNotice(`已更新同配置预设：${name}`);
             } else {
                 state.settings.combos.unshift({
                     id: `cmb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -310,7 +586,7 @@
                     model,
                     createdAt: Date.now(),
                 });
-                showNotice(`已保存组合：${name}`);
+                showDrawerNotice(`已保存预设：${name}`);
             }
         }
 
@@ -324,7 +600,7 @@
         if (idx < 0) return;
         const [removed] = state.settings.combos.splice(idx, 1);
         persistSettings();
-        showNotice(`已删除组合：${removed.name}`);
+        showDrawerNotice(`已删除预设：${removed.name}`);
         renderAll();
     }
 
@@ -339,6 +615,7 @@
     }
 
     function openComboDraft(options) {
+        state.presetsDrawerOpen = true;
         const url = String(options.url ?? state.currentUrl ?? '').trim();
         const model = String(options.model ?? state.currentModel ?? '').trim();
         const defaultName = options.name || (model ? `${getUrlHostLabel(url)} · ${model}` : '');
@@ -349,9 +626,9 @@
             url,
             model,
         };
-        renderComboEditor();
+        renderPresetsDrawer();
         requestAnimationFrame(() => {
-            const input = dom.panel?.querySelector('#smp_combo_name');
+            const input = dom.presetsDrawer?.querySelector('#smp_combo_name');
             input?.focus();
             input?.select();
         });
@@ -359,7 +636,32 @@
 
     function closeComboDraft() {
         state.comboDraft = null;
-        renderComboEditor();
+        renderPresetsDrawer();
+    }
+
+    function triggerRefreshModels() {
+        const stConnect = document.getElementById('api_button_openai');
+        if (!stConnect) {
+            showNotice('未找到酒馆 Connect 按钮');
+            return;
+        }
+        setRefreshing(true);
+        showNotice('正在拉取最新模型列表...');
+        stConnect.click();
+    }
+
+    function setRefreshing(active) {
+        state.refreshing = active;
+        clearTimeout(state.refreshTimer);
+        if (dom.refreshBtn) {
+            dom.refreshBtn.classList.toggle('smp_spinning', active);
+            dom.refreshBtn.disabled = active;
+        }
+        if (active) {
+            state.refreshTimer = setTimeout(() => {
+                setRefreshing(false);
+            }, 12000);
+        }
     }
 
     function applyModel(modelId) {
@@ -441,9 +743,9 @@
         state.currentModel = combo.model;
         clearSearchFilter();
         if (urlChanged) {
-            showNotice(`已切换组合「${combo.name}」（如需拉取新站列表请点 Connect）`, true);
+            showDrawerNotice(`已切换「${combo.name}」（如需刷新列表请点刷新/Connect）`, true);
         } else {
-            showNotice(`已切换组合「${combo.name}」`);
+            showDrawerNotice(`已切换「${combo.name}」`);
         }
         renderAll();
     }
@@ -480,8 +782,16 @@
         state.currentModel = nextModel;
         state.models = nextModels;
 
+        if (modelsChanged && state.refreshing) {
+            setRefreshing(false);
+            showNotice(`已刷新，共 ${nextModels.length} 个模型`);
+        }
+
         if (modelsChanged || urlChanged) {
             state.visibleLimit = PAGE_SIZE;
+            if (urlChanged) {
+                state.settings.activeGroup = '__all__';
+            }
         }
         if (modelsChanged || urlChanged || modelChanged) {
             renderAll();
@@ -498,22 +808,28 @@
             wrapper.classList.toggle('smp_native_hidden', hideNative);
         }
 
-        // 禁用原生 datalist 弹窗，避免遮挡下方 Tab 面板；切回原生时自动恢复
         if (modelInputEl) {
+            if (state.originalPlaceholder === null) {
+                state.originalPlaceholder = modelInputEl.getAttribute('placeholder') || '';
+            }
             if (hideNative) {
                 const currentList = modelInputEl.getAttribute('list');
                 if (currentList) {
                     state.originalDatalistId = currentList;
                     modelInputEl.removeAttribute('list');
                 }
-            } else if (state.originalDatalistId && !modelInputEl.getAttribute('list')) {
-                modelInputEl.setAttribute('list', state.originalDatalistId);
+                modelInputEl.setAttribute('placeholder', SEARCH_PLACEHOLDER);
+            } else {
+                if (state.originalDatalistId && !modelInputEl.getAttribute('list')) {
+                    modelInputEl.setAttribute('list', state.originalDatalistId);
+                }
+                modelInputEl.setAttribute('placeholder', state.originalPlaceholder);
             }
         }
 
         if (dom.nativeToggleBtn) {
             dom.nativeToggleBtn.classList.toggle('smp_btn_active', !hideNative);
-            dom.nativeToggleBtn.textContent = hideNative ? '原生' : '隐藏原生';
+            dom.nativeToggleBtn.textContent = hideNative ? '原生菜单' : '隐藏原生';
             dom.nativeToggleBtn.title = hideNative
                 ? '显示酒馆原生模型下拉菜单'
                 : '隐藏酒馆原生模型下拉菜单';
@@ -523,32 +839,45 @@
     function showNotice(text, withConnectAction = false) {
         if (!dom.notice) return;
         clearTimeout(state.noticeTimer);
+        renderNoticeInto(dom.notice, text, withConnectAction);
+        state.noticeTimer = setTimeout(() => {
+            dom.notice?.classList.add('smp_hidden');
+        }, withConnectAction ? 4500 : 2200);
+    }
 
-        dom.notice.innerHTML = '';
+    function showDrawerNotice(text, withConnectAction = false) {
+        const el = dom.presetsDrawer?.querySelector('#smp_drawer_notice');
+        if (!el) {
+            showNotice(text, withConnectAction);
+            return;
+        }
+        clearTimeout(state.drawerNoticeTimer);
+        renderNoticeInto(el, text, withConnectAction);
+        state.drawerNoticeTimer = setTimeout(() => {
+            el.classList.add('smp_hidden');
+        }, withConnectAction ? 4500 : 2400);
+    }
+
+    function renderNoticeInto(el, text, withConnectAction) {
+        el.innerHTML = '';
         const span = document.createElement('span');
         span.className = 'smp_notice_text';
         span.textContent = text;
-        dom.notice.appendChild(span);
+        el.appendChild(span);
 
         if (withConnectAction) {
             const connectBtn = document.createElement('button');
             connectBtn.type = 'button';
             connectBtn.className = 'smp_notice_action';
-            connectBtn.textContent = '立即 Connect';
+            connectBtn.textContent = '立即刷新';
             connectBtn.addEventListener('click', () => {
-                const stConnect = document.getElementById('api_button_openai');
-                if (stConnect) {
-                    stConnect.click();
-                    dom.notice.classList.add('smp_hidden');
-                }
+                triggerRefreshModels();
+                el.classList.add('smp_hidden');
             });
-            dom.notice.appendChild(connectBtn);
+            el.appendChild(connectBtn);
         }
 
-        dom.notice.classList.remove('smp_hidden');
-        state.noticeTimer = setTimeout(() => {
-            dom.notice?.classList.add('smp_hidden');
-        }, withConnectAction ? 4500 : 2200);
+        el.classList.remove('smp_hidden');
     }
 
     function getFilteredData() {
@@ -557,29 +886,42 @@
         const pinned = getPinnedList();
         const pinnedSet = new Set(pinned);
         const onlineSet = new Set(state.models);
+        const groupMode = state.settings.groupMode;
+
+        const matchModel = (id) => {
+            if (!tokens.length) return true;
+            const note = getModelNote(id);
+            return matchesTokens(note ? `${id} ${note}` : id, tokens);
+        };
 
         // 1) 星标 tab：当前中转站星标模型
         const pinnedItems = pinned
-            .filter(id => matchesTokens(id, tokens))
+            .filter(matchModel)
             .map(id => ({
                 id,
                 pinned: true,
                 online: onlineSet.has(id),
+                note: getModelNote(id),
             }));
 
-        // 2) 全部 tab：当前中转站拉到的全部模型，星标自动置顶
-        const allPinnedOnline = pinned.filter(id => onlineSet.has(id) && matchesTokens(id, tokens));
-        const allUnpinnedOnline = state.models.filter(id => !pinnedSet.has(id) && matchesTokens(id, tokens));
-        const allItems = [
-            ...allPinnedOnline.map(id => ({ id, pinned: true, online: true })),
-            ...allUnpinnedOnline.map(id => ({ id, pinned: false, online: true })),
-        ];
+        // 2) 全部分组统计（基于当前搜索过滤后的全部在线模型）
+        const matchedOnlineModels = state.models.filter(matchModel);
+        const groups = buildGroups(matchedOnlineModels, groupMode);
 
-        // 3) 组合 tab：跨中转站的 URL+Model 组合
-        const comboItems = state.settings.combos.filter(c => {
-            if (!tokens.length) return true;
-            return matchesTokens(`${c.name} ${c.model} ${c.url}`, tokens);
-        });
+        // 若当前选中的分组已不存在，自动回退到 __all__
+        let activeGroup = state.settings.activeGroup;
+        if (activeGroup !== '__all__' && !groups.some(g => g.key === activeGroup)) {
+            activeGroup = '__all__';
+        }
+
+        // 3) 全部 tab 列表（星标置顶 + 按分组过滤）
+        const inGroup = (id) => activeGroup === '__all__' || getModelGroupKey(id, groupMode) === activeGroup;
+        const allPinnedOnline = pinned.filter(id => onlineSet.has(id) && matchModel(id) && inGroup(id));
+        const allUnpinnedOnline = state.models.filter(id => !pinnedSet.has(id) && matchModel(id) && inGroup(id));
+        const allItems = [
+            ...allPinnedOnline.map(id => ({ id, pinned: true, online: true, note: getModelNote(id) })),
+            ...allUnpinnedOnline.map(id => ({ id, pinned: false, online: true, note: getModelNote(id) })),
+        ];
 
         return {
             tokens,
@@ -587,39 +929,37 @@
             pinnedItems,
             allItems,
             allPinnedCount: allPinnedOnline.length,
-            comboItems,
+            groups,
+            activeGroup,
             totalPinned: pinned.length,
             totalAll: state.models.length,
-            totalCombos: state.settings.combos.length,
+            matchedAllCount: matchedOnlineModels.length,
         };
     }
 
-    function renderComboEditor() {
-        if (!dom.comboEditor) return;
-        if (!state.comboDraft) {
-            dom.comboEditor.classList.add('smp_hidden');
-            dom.comboEditor.innerHTML = '';
+    /* ---------------- 渲染 ---------------- */
+
+    function renderNoteEditor() {
+        if (!dom.noteEditor) return;
+        if (!state.noteDraft) {
+            dom.noteEditor.classList.add('smp_hidden');
+            dom.noteEditor.innerHTML = '';
             return;
         }
-
-        const draft = state.comboDraft;
-        const title = draft.mode === 'edit' ? '编辑组合' : '保存中转站-模型组合';
-        dom.comboEditor.classList.remove('smp_hidden');
-        dom.comboEditor.innerHTML = `
+        dom.noteEditor.classList.remove('smp_hidden');
+        dom.noteEditor.innerHTML = `
             <div class="smp_editor_head">
-                <span class="smp_editor_title">${escapeHtml(title)}</span>
-                <button type="button" class="smp_icon_btn" data-action="close-draft" title="关闭">
+                <span class="smp_editor_title">
+                    <i class="fa-regular fa-note-sticky"></i> 模型备注
+                </span>
+                <span class="smp_note_target smp_mono" title="${escapeHtml(state.noteDraft.modelId)}">${escapeHtml(state.noteDraft.modelId)}</span>
+                <button type="button" class="smp_icon_btn" data-action="close-note" title="关闭">
                     <i class="fa-solid fa-xmark"></i>
                 </button>
             </div>
-            <div class="smp_editor_fields">
-                <input id="smp_combo_name" type="text" class="smp_editor_input" placeholder="组合名称（如：主力站 · Claude 3.7）" value="${escapeHtml(draft.name)}" autocomplete="off">
-                <input id="smp_combo_url" type="text" class="smp_editor_input smp_mono" placeholder="中转站 Base URL" value="${escapeHtml(draft.url)}" autocomplete="off">
-                <input id="smp_combo_model" type="text" class="smp_editor_input smp_mono" placeholder="模型 ID" value="${escapeHtml(draft.model)}" autocomplete="off">
-            </div>
-            <div class="smp_editor_actions">
-                <button type="button" class="smp_btn smp_btn_primary" data-action="save-draft">保存组合</button>
-                <button type="button" class="smp_btn" data-action="close-draft">取消</button>
+            <div class="smp_note_input_row">
+                <input id="smp_note_input" type="text" class="smp_editor_input" placeholder="例如：0.2/次 · 稳定不截断（留空保存即清除）" value="${escapeHtml(state.noteDraft.text)}" maxlength="80" autocomplete="off">
+                <button type="button" class="smp_btn smp_btn_primary" data-action="save-note">保存</button>
             </div>
         `;
     }
@@ -641,34 +981,124 @@
         `;
     }
 
+    function renderPresetsDrawer() {
+        if (dom.presetsBtn) {
+            const count = state.settings.combos.length;
+            dom.presetsBtn.classList.toggle('smp_presets_btn_open', state.presetsDrawerOpen);
+            dom.presetsBtn.innerHTML = `
+                <i class="fa-solid fa-bookmark"></i>
+                <span>已保存的 API 预设</span>
+                ${count > 0 ? `<span class="smp_tab_badge">${count}</span>` : ''}
+                <i class="fa-solid fa-chevron-${state.presetsDrawerOpen ? 'up' : 'down'} smp_chevron"></i>
+            `;
+        }
+
+        if (!dom.presetsDrawer) return;
+        dom.presetsDrawer.classList.toggle('smp_hidden', !state.presetsDrawerOpen);
+        if (!state.presetsDrawerOpen) return;
+
+        const combos = state.settings.combos;
+        const draftHtml = state.comboDraft
+            ? `
+                <div class="smp_combo_editor">
+                    <div class="smp_editor_head">
+                        <span class="smp_editor_title">${state.comboDraft.mode === 'edit' ? '编辑 API 预设' : '保存当前 API 配置'}</span>
+                        <button type="button" class="smp_icon_btn" data-action="close-draft" title="关闭">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                    <div class="smp_editor_fields">
+                        <input id="smp_combo_name" type="text" class="smp_editor_input" placeholder="预设名称（如：主力站 · Claude 3.7）" value="${escapeHtml(state.comboDraft.name)}" autocomplete="off">
+                        <input id="smp_combo_url" type="text" class="smp_editor_input smp_mono" placeholder="中转站 Base URL" value="${escapeHtml(state.comboDraft.url)}" autocomplete="off">
+                        <input id="smp_combo_model" type="text" class="smp_editor_input smp_mono" placeholder="模型 ID" value="${escapeHtml(state.comboDraft.model)}" autocomplete="off">
+                    </div>
+                    <div class="smp_editor_actions">
+                        <button type="button" class="smp_btn smp_btn_primary" data-action="save-draft">保存预设</button>
+                        <button type="button" class="smp_btn" data-action="close-draft">取消</button>
+                    </div>
+                </div>
+            `
+            : '';
+
+        const listHtml = combos.length
+            ? combos.map((combo, idx) => renderComboRow(combo, idx, combos.length)).join('')
+            : `
+                <div class="smp_empty">
+                    <div>还没有保存任何 API 预设</div>
+                    <div class="smp_empty_sub">可将常用的「中转站地址 + 特定模型」存为预设，一键直达</div>
+                </div>
+            `;
+
+        dom.presetsDrawer.innerHTML = `
+            <div class="smp_drawer_header">
+                <button type="button" class="smp_btn smp_btn_primary smp_btn_full" data-action="open-new-combo">
+                    <i class="fa-solid fa-plus"></i> 保存当前中转站与模型为预设
+                </button>
+            </div>
+            ${draftHtml}
+            <div id="smp_drawer_notice" class="smp_notice smp_hidden"></div>
+            <div class="smp_drawer_list">${listHtml}</div>
+        `;
+    }
+
     function renderAll() {
         if (!state.mounted || !dom.panel) return;
 
         const data = getFilteredData();
+        const isSearching = data.tokens.length > 0;
+        const isAllTab = state.settings.activeTab === 'all';
 
+        // 固定主 Tab（★ 与 全部）
+        const pinBadge = isSearching ? `${data.pinnedItems.length}/${data.totalPinned}` : String(data.totalPinned);
+        const allBadge = isSearching ? `${data.matchedAllCount}/${data.totalAll}` : String(data.totalAll);
+
+        if (dom.pinTabBtn) {
+            dom.pinTabBtn.classList.toggle('smp_tab_active', !isAllTab);
+            const b = dom.pinTabBtn.querySelector('.smp_tab_badge');
+            if (b) b.textContent = pinBadge;
+        }
+        if (dom.allTabBtn) {
+            dom.allTabBtn.classList.toggle('smp_tab_active', isAllTab && data.activeGroup === '__all__');
+            dom.allTabBtn.classList.toggle('smp_tab_expanded', isAllTab);
+            const b = dom.allTabBtn.querySelector('.smp_tab_badge');
+            if (b) b.textContent = allBadge;
+        }
+
+        // 右侧弹开的分类子 Tab（仅「全部」Tab 激活时展开）
+        if (dom.subtabsScroll) {
+            dom.subtabsScroll.classList.toggle('smp_hidden', !isAllTab || data.groups.length === 0);
+            if (isAllTab && data.groups.length > 0) {
+                dom.subtabsScroll.innerHTML = data.groups
+                    .map(g => `
+                        <button type="button" class="smp_subtab ${data.activeGroup === g.key ? 'smp_subtab_active' : ''}" data-action="select-group" data-group="${escapeHtml(g.key)}" title="${escapeHtml(g.key)}（${g.count}）">
+                            <span class="smp_subtab_label">${escapeHtml(g.key)}</span>
+                            <span class="smp_tab_badge">${g.count}</span>
+                        </button>
+                    `)
+                    .join('');
+            } else {
+                dom.subtabsScroll.innerHTML = '';
+            }
+        }
+
+        // 最右侧分类模式切换按钮
+        if (dom.groupModeBtn) {
+            dom.groupModeBtn.classList.toggle('smp_hidden', !isAllTab);
+            const modeObj = GROUP_MODES.find(m => m.key === state.settings.groupMode) || GROUP_MODES[0];
+            dom.groupModeBtn.innerHTML = `<i class="fa-solid fa-sliders"></i><span>${escapeHtml(modeObj.label)}</span>`;
+            dom.groupModeBtn.title = `${modeObj.title}（点击切换分类方式）`;
+        }
+
+        // 底部轻状态栏（中转站域名 + 原生菜单开关）
         if (dom.urlBadge) {
             dom.urlBadge.textContent = formatUrlShort(state.currentUrl);
             dom.urlBadge.title = state.currentUrl ? `当前中转站：${state.currentUrl}` : '尚未填写 Custom Endpoint (Base URL)';
         }
 
-        const isSearching = data.tokens.length > 0;
-        const tabCounts = {
-            pinned: isSearching ? `${data.pinnedItems.length}/${data.totalPinned}` : String(data.totalPinned),
-            all: isSearching ? `${data.allItems.length}/${data.totalAll}` : String(data.totalAll),
-            combos: isSearching ? `${data.comboItems.length}/${data.totalCombos}` : String(data.totalCombos),
-        };
-
-        for (const tabKey of ['pinned', 'all', 'combos']) {
-            const btn = dom.panel.querySelector(`.smp_tab[data-tab="${tabKey}"]`);
-            if (!btn) continue;
-            btn.classList.toggle('smp_tab_active', state.settings.activeTab === tabKey);
-            const badge = btn.querySelector('.smp_tab_badge');
-            if (badge) badge.textContent = tabCounts[tabKey];
-        }
-
         renderFilterBar(data);
+        renderNoteEditor();
         renderList(data);
-        renderComboEditor();
+        renderPresetsDrawer();
         applyNativeControlsVisibility();
     }
 
@@ -680,6 +1110,10 @@
 
         const offlineTag = !item.online
             ? '<span class="smp_tag smp_tag_muted" title="当前列表未拉取到此模型，点击仍可直接填入模型 ID">离线</span>'
+            : '';
+
+        const noteHtml = item.note
+            ? `<div class="smp_model_note" title="长按或右键可编辑备注">${highlightText(item.note, tokens)}</div>`
             : '';
 
         const reorderHtml = showReorder
@@ -694,18 +1128,21 @@
             : '';
 
         return `
-            <div class="smp_row ${isSelected ? 'smp_row_active' : ''}" data-action="select-model" data-model="${escapeHtml(item.id)}" title="${escapeHtml(item.id)}">
+            <div class="smp_row ${isSelected ? 'smp_row_active' : ''}" data-action="select-model" data-model="${escapeHtml(item.id)}" title="${escapeHtml(item.id)}（长按可添加备注）">
                 <button type="button" class="smp_star_btn ${item.pinned ? 'smp_starred' : ''}" data-action="toggle-pin" data-model="${escapeHtml(item.id)}" title="${item.pinned ? '取消星标' : '星标置顶（当前中转站）'}">
                     <i class="${item.pinned ? 'fa-solid' : 'fa-regular'} fa-star"></i>
                 </button>
-                <div class="smp_row_main">
-                    <span class="smp_model_name">${highlightText(item.id, tokens)}</span>
-                    ${offlineTag}
-                    ${isSelected ? '<span class="smp_tag smp_tag_active">当前</span>' : ''}
+                <div class="smp_row_body">
+                    <div class="smp_row_main">
+                        <span class="smp_model_name">${highlightText(item.id, tokens)}</span>
+                        ${offlineTag}
+                        ${isSelected ? '<span class="smp_tag smp_tag_active">当前</span>' : ''}
+                    </div>
+                    ${noteHtml}
                 </div>
                 <div class="smp_row_actions">
                     ${reorderHtml}
-                    <button type="button" class="smp_row_btn" data-action="save-model-combo" data-model="${escapeHtml(item.id)}" title="将「当前中转站 + 此模型」存为组合">
+                    <button type="button" class="smp_row_btn" data-action="save-model-combo" data-model="${escapeHtml(item.id)}" title="将「当前中转站 + 此模型」存为 API 预设">
                         <i class="fa-regular fa-bookmark"></i>
                     </button>
                 </div>
@@ -713,7 +1150,7 @@
         `;
     }
 
-    function renderComboRow(combo, tokens, index, total) {
+    function renderComboRow(combo, index, total) {
         const isCurrent =
             normalizeUrl(combo.url) === normalizeUrl(state.currentUrl) &&
             combo.model === state.currentModel;
@@ -722,15 +1159,15 @@
             <div class="smp_combo_card ${isCurrent ? 'smp_row_active' : ''}" data-action="apply-combo" data-combo-id="${escapeHtml(combo.id)}">
                 <div class="smp_combo_main">
                     <div class="smp_combo_top">
-                        <span class="smp_combo_name">${highlightText(combo.name, tokens)}</span>
+                        <span class="smp_combo_name">${escapeHtml(combo.name)}</span>
                         ${isCurrent ? '<span class="smp_tag smp_tag_active">当前</span>' : ''}
                     </div>
                     <div class="smp_combo_meta">
                         <span class="smp_combo_model" title="${escapeHtml(combo.model)}">
-                            <i class="fa-solid fa-microchip"></i> ${highlightText(combo.model, tokens)}
+                            <i class="fa-solid fa-microchip"></i> ${escapeHtml(combo.model)}
                         </span>
                         <span class="smp_combo_url" title="${escapeHtml(combo.url || '未填写地址')}">
-                            <i class="fa-solid fa-link"></i> ${highlightText(formatUrlShort(combo.url), tokens)}
+                            <i class="fa-solid fa-link"></i> ${escapeHtml(formatUrlShort(combo.url))}
                         </span>
                     </div>
                 </div>
@@ -741,10 +1178,10 @@
                     <button type="button" class="smp_row_btn" data-action="combo-down" data-combo-id="${escapeHtml(combo.id)}" title="下移" ${index === total - 1 ? 'disabled' : ''}>
                         <i class="fa-solid fa-chevron-down"></i>
                     </button>
-                    <button type="button" class="smp_row_btn" data-action="edit-combo" data-combo-id="${escapeHtml(combo.id)}" title="编辑组合">
+                    <button type="button" class="smp_row_btn" data-action="edit-combo" data-combo-id="${escapeHtml(combo.id)}" title="编辑预设">
                         <i class="fa-solid fa-pen"></i>
                     </button>
-                    <button type="button" class="smp_row_btn smp_row_btn_danger" data-action="delete-combo" data-combo-id="${escapeHtml(combo.id)}" title="删除组合">
+                    <button type="button" class="smp_row_btn smp_row_btn_danger" data-action="delete-combo" data-combo-id="${escapeHtml(combo.id)}" title="删除预设">
                         <i class="fa-solid fa-trash"></i>
                     </button>
                 </div>
@@ -759,12 +1196,12 @@
 
         if (tab === 'pinned') {
             if (!data.pinnedItems.length) {
-                if (tokens.length && data.allItems.length > 0) {
+                if (tokens.length && data.matchedAllCount > 0) {
                     dom.list.innerHTML = `
                         <div class="smp_empty">
                             <div>星标中没有匹配「${escapeHtml(data.activeQuery.trim())}」的模型</div>
                             <button type="button" class="smp_btn" data-action="switch-tab" data-tab="all">
-                                在「全部」中查看 ${data.allItems.length} 个匹配结果
+                                在「全部」中查看 ${data.matchedAllCount} 个匹配结果
                             </button>
                         </div>
                     `;
@@ -793,77 +1230,46 @@
             return;
         }
 
-        if (tab === 'all') {
-            if (!data.allItems.length) {
-                if (!data.totalAll) {
-                    dom.list.innerHTML = `
-                        <div class="smp_empty">
-                            <div>尚未拉取到可用模型列表</div>
-                            <div class="smp_empty_sub">填写中转站地址与 Key 后点击下方 Connect 即可加载</div>
-                        </div>
-                    `;
-                } else {
-                    dom.list.innerHTML = `<div class="smp_empty">没有匹配「${escapeHtml(data.activeQuery.trim())}」的模型</div>`;
-                }
-                return;
-            }
-
-            const slice = data.allItems.slice(0, state.visibleLimit);
-            const parts = [];
-            let dividerInserted = false;
-
-            slice.forEach((item, idx) => {
-                if (data.allPinnedCount > 0 && idx === data.allPinnedCount && !dividerInserted) {
-                    dividerInserted = true;
-                    parts.push('<div class="smp_divider"><span>其余模型</span></div>');
-                }
-                parts.push(renderModelRow(item, tokens));
-            });
-
-            const remaining = data.allItems.length - slice.length;
-            if (remaining > 0) {
-                parts.push(`
-                    <button type="button" class="smp_load_more" data-action="load-more">
-                        展开更多模型（剩余 ${remaining} 个）
-                    </button>
-                `);
-            }
-
-            dom.list.innerHTML = parts.join('');
-            return;
-        }
-
-        // tab === 'combos'
-        const comboToolbar = `
-            <div class="smp_combo_toolbar">
-                <button type="button" class="smp_btn smp_btn_primary smp_btn_full" data-action="open-new-combo">
-                    <i class="fa-solid fa-plus"></i> 保存当前中转站与模型为组合
-                </button>
-            </div>
-        `;
-
-        if (!data.comboItems.length) {
-            if (tokens.length) {
-                dom.list.innerHTML = `${comboToolbar}<div class="smp_empty">没有匹配「${escapeHtml(data.activeQuery.trim())}」的组合</div>`;
-            } else {
+        // tab === 'all'
+        if (!data.allItems.length) {
+            if (!data.totalAll) {
                 dom.list.innerHTML = `
-                    ${comboToolbar}
                     <div class="smp_empty">
-                        <div>还没有保存任何「中转站 - 模型」组合</div>
-                        <div class="smp_empty_sub">保存后可跨中转站一键切换地址与模型</div>
+                        <div>尚未拉取到可用模型列表</div>
+                        <div class="smp_empty_sub">可点击上方输入框左侧的刷新按钮拉取模型</div>
                     </div>
                 `;
+            } else {
+                dom.list.innerHTML = `<div class="smp_empty">没有匹配「${escapeHtml(data.activeQuery.trim())}」的模型</div>`;
             }
             return;
         }
 
-        const total = data.comboItems.length;
-        dom.list.innerHTML =
-            comboToolbar +
-            data.comboItems
-                .map((combo, idx) => renderComboRow(combo, tokens, idx, total))
-                .join('');
+        const slice = data.allItems.slice(0, state.visibleLimit);
+        const parts = [];
+        let dividerInserted = false;
+
+        slice.forEach((item, idx) => {
+            if (data.allPinnedCount > 0 && idx === data.allPinnedCount && !dividerInserted) {
+                dividerInserted = true;
+                parts.push('<div class="smp_divider"><span>其余模型</span></div>');
+            }
+            parts.push(renderModelRow(item, tokens));
+        });
+
+        const remaining = data.allItems.length - slice.length;
+        if (remaining > 0) {
+            parts.push(`
+                <button type="button" class="smp_load_more" data-action="load-more">
+                    展开更多模型（剩余 ${remaining} 个）
+                </button>
+            `);
+        }
+
+        dom.list.innerHTML = parts.join('');
     }
+
+    /* ---------------- DOM 构造与挂载 ---------------- */
 
     function createPanelElement() {
         const panel = document.createElement('div');
@@ -871,109 +1277,91 @@
         panel.className = 'smp_panel';
         panel.innerHTML = `
             <div class="smp_tabs_bar">
-                <div class="smp_tabs" role="tablist">
-                    <button type="button" class="smp_tab" data-tab="pinned" role="tab">
+                <div class="smp_tabs_primary" role="tablist">
+                    <button type="button" id="smp_tab_pinned" class="smp_tab smp_tab_star_only" data-tab="pinned" role="tab" title="当前中转站星标模型">
                         <i class="fa-solid fa-star"></i>
-                        <span>星标</span>
                         <span class="smp_tab_badge">0</span>
                     </button>
-                    <button type="button" class="smp_tab" data-tab="all" role="tab">
-                        <i class="fa-solid fa-layer-group"></i>
+                    <button type="button" id="smp_tab_all" class="smp_tab" data-tab="all" role="tab" title="全部模型（展开自动分类标签）">
                         <span>全部</span>
                         <span class="smp_tab_badge">0</span>
                     </button>
-                    <button type="button" class="smp_tab" data-tab="combos" role="tab">
-                        <i class="fa-solid fa-bolt"></i>
-                        <span>组合</span>
-                        <span class="smp_tab_badge">0</span>
-                    </button>
                 </div>
-                <div class="smp_bar_right">
-                    <span id="smp_url_badge" class="smp_url_badge" title=""></span>
-                    <button type="button" id="smp_native_toggle" class="smp_text_btn" title="显示/隐藏原生下拉菜单">原生</button>
-                </div>
+                <div id="smp_subtabs_scroll" class="smp_subtabs_scroll smp_hidden"></div>
+                <button type="button" id="smp_group_mode_btn" class="smp_mode_btn smp_hidden" title="切换分类方式"></button>
             </div>
             <div id="smp_filter_bar" class="smp_filter_bar smp_hidden"></div>
-            <div id="smp_combo_editor" class="smp_combo_editor smp_hidden"></div>
+            <div id="smp_note_editor" class="smp_combo_editor smp_hidden"></div>
             <div id="smp_notice" class="smp_notice smp_hidden"></div>
             <div id="smp_list" class="smp_list"></div>
+            <div class="smp_footer">
+                <span id="smp_url_badge" class="smp_url_badge" title=""></span>
+                <span class="smp_footer_tip">长按模型可记备注</span>
+                <button type="button" id="smp_native_toggle" class="smp_text_btn" title="显示/隐藏原生下拉菜单">原生菜单</button>
+            </div>
         `;
         return panel;
     }
 
-    function bindPanelEvents() {
-        dom.nativeToggleBtn.addEventListener('click', () => {
-            state.settings.hideNativeSelect = !state.settings.hideNativeSelect;
-            persistSettings();
-            applyNativeControlsVisibility();
+    function mountInputRefreshButton() {
+        if (document.getElementById('smp_refresh_models_btn')) return;
+        const modelInput = document.getElementById('custom_model_id');
+        if (!modelInput) return;
+        const container = modelInput.closest('.flex-container');
+        if (!container) return;
+
+        container.classList.add('smp_model_input_row');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'smp_refresh_models_btn';
+        btn.className = 'smp_refresh_btn menu_button';
+        btn.title = '手动拉取 / 刷新最新模型列表';
+        btn.innerHTML = '<i class="fa-solid fa-rotate"></i>';
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            triggerRefreshModels();
         });
 
-        dom.panel.addEventListener('click', (e) => {
-            const tabBtn = e.target.closest('.smp_tab[data-tab]');
-            if (tabBtn) {
-                const nextTab = tabBtn.dataset.tab;
-                if (nextTab && nextTab !== state.settings.activeTab) {
-                    state.settings.activeTab = nextTab;
-                    state.visibleLimit = PAGE_SIZE;
-                    persistSettings();
-                    renderAll();
-                }
-                return;
-            }
+        container.insertBefore(btn, modelInput);
+        dom.refreshBtn = btn;
+    }
 
+    function mountApiPresetsHeader() {
+        if (document.getElementById('smp_presets_btn')) return;
+        const titleEl = document.getElementById('title_api');
+        if (!titleEl || !titleEl.parentNode) return;
+
+        const row = document.createElement('div');
+        row.className = 'smp_api_title_row';
+        titleEl.parentNode.insertBefore(row, titleEl);
+        row.appendChild(titleEl);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'smp_presets_btn';
+        btn.className = 'smp_presets_btn';
+        btn.title = '查看和切换已保存的中转站-模型预设';
+        row.appendChild(btn);
+
+        const drawer = document.createElement('div');
+        drawer.id = 'smp_presets_drawer';
+        drawer.className = 'smp_presets_drawer smp_hidden';
+        row.parentNode.insertBefore(drawer, row.nextSibling);
+
+        dom.presetsBtn = btn;
+        dom.presetsDrawer = drawer;
+
+        btn.addEventListener('click', () => {
+            state.presetsDrawerOpen = !state.presetsDrawerOpen;
+            if (!state.presetsDrawerOpen) state.comboDraft = null;
+            renderPresetsDrawer();
+        });
+
+        drawer.addEventListener('click', (e) => {
             const actionEl = e.target.closest('[data-action]');
             if (!actionEl) return;
-
             const action = actionEl.dataset.action;
 
-            if (action === 'clear-filter') {
-                clearSearchFilter();
-                renderAll();
-                return;
-            }
-            if (action === 'toggle-pin') {
-                e.stopPropagation();
-                togglePin(actionEl.dataset.model);
-                return;
-            }
-            if (action === 'pin-up') {
-                e.stopPropagation();
-                movePinned(actionEl.dataset.model, -1);
-                return;
-            }
-            if (action === 'pin-down') {
-                e.stopPropagation();
-                movePinned(actionEl.dataset.model, 1);
-                return;
-            }
-            if (action === 'save-model-combo') {
-                e.stopPropagation();
-                openComboDraft({
-                    mode: 'create',
-                    url: state.currentUrl,
-                    model: actionEl.dataset.model,
-                });
-                return;
-            }
-            if (action === 'select-model') {
-                applyModel(actionEl.dataset.model);
-                return;
-            }
-            if (action === 'load-more') {
-                state.visibleLimit += PAGE_SIZE;
-                renderAll();
-                return;
-            }
-            if (action === 'switch-tab') {
-                const nextTab = actionEl.dataset.tab;
-                if (nextTab) {
-                    state.settings.activeTab = nextTab;
-                    state.visibleLimit = PAGE_SIZE;
-                    persistSettings();
-                    renderAll();
-                }
-                return;
-            }
             if (action === 'open-new-combo') {
                 if (state.comboDraft && state.comboDraft.mode === 'create') {
                     closeComboDraft();
@@ -1029,13 +1417,193 @@
             }
         });
 
-        dom.comboEditor.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
+        drawer.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && state.comboDraft) {
                 e.preventDefault();
                 saveComboFromDraft();
-            } else if (e.key === 'Escape') {
+            } else if (e.key === 'Escape' && state.comboDraft) {
                 e.preventDefault();
                 closeComboDraft();
+            }
+        });
+    }
+
+    function bindLongPressForNotes() {
+        let timer = null;
+        let startX = 0;
+        let startY = 0;
+        let targetModel = null;
+
+        const cancel = () => {
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            targetModel = null;
+        };
+
+        dom.list.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            if (e.target.closest('button')) return;
+            const row = e.target.closest('.smp_row[data-model]');
+            if (!row) return;
+
+            cancel();
+            startX = e.clientX;
+            startY = e.clientY;
+            targetModel = row.dataset.model;
+            timer = setTimeout(() => {
+                const modelId = targetModel;
+                cancel();
+                state.suppressClickUntil = Date.now() + 420;
+                openNoteDraft(modelId);
+            }, LONG_PRESS_MS);
+        });
+
+        dom.list.addEventListener('pointermove', (e) => {
+            if (!timer) return;
+            if (Math.hypot(e.clientX - startX, e.clientY - startY) > 8) {
+                cancel();
+            }
+        });
+
+        dom.list.addEventListener('pointerup', cancel);
+        dom.list.addEventListener('pointercancel', cancel);
+        dom.list.addEventListener('pointerleave', cancel);
+
+        // 桌面端顺手支持右键打开备注编辑
+        dom.list.addEventListener('contextmenu', (e) => {
+            const row = e.target.closest('.smp_row[data-model]');
+            if (!row || e.target.closest('button')) return;
+            e.preventDefault();
+            openNoteDraft(row.dataset.model);
+        });
+    }
+
+    function bindPanelEvents() {
+        dom.nativeToggleBtn.addEventListener('click', () => {
+            state.settings.hideNativeSelect = !state.settings.hideNativeSelect;
+            persistSettings();
+            applyNativeControlsVisibility();
+        });
+
+        dom.groupModeBtn.addEventListener('click', () => {
+            cycleGroupMode();
+        });
+
+        // 子 Tab 行鼠标滚轮横向滚动
+        dom.subtabsScroll.addEventListener('wheel', (e) => {
+            if (dom.subtabsScroll.scrollWidth > dom.subtabsScroll.clientWidth && Math.abs(e.deltaY) > 0) {
+                dom.subtabsScroll.scrollLeft += e.deltaY;
+                e.preventDefault();
+            }
+        }, { passive: false });
+
+        bindLongPressForNotes();
+
+        dom.panel.addEventListener('click', (e) => {
+            const tabBtn = e.target.closest('.smp_tab[data-tab]');
+            if (tabBtn) {
+                const nextTab = tabBtn.dataset.tab;
+                if (nextTab === 'all') {
+                    if (state.settings.activeTab === 'all' && state.settings.activeGroup !== '__all__') {
+                        state.settings.activeGroup = '__all__';
+                    } else {
+                        state.settings.activeTab = 'all';
+                    }
+                    state.visibleLimit = PAGE_SIZE;
+                    persistSettings();
+                    renderAll();
+                } else if (nextTab === 'pinned') {
+                    state.settings.activeTab = 'pinned';
+                    state.visibleLimit = PAGE_SIZE;
+                    persistSettings();
+                    renderAll();
+                }
+                return;
+            }
+
+            const actionEl = e.target.closest('[data-action]');
+            if (!actionEl) return;
+
+            const action = actionEl.dataset.action;
+
+            if (action === 'select-group') {
+                const groupKey = actionEl.dataset.group;
+                if (groupKey) {
+                    state.settings.activeGroup =
+                        state.settings.activeGroup === groupKey ? '__all__' : groupKey;
+                    state.visibleLimit = PAGE_SIZE;
+                    persistSettings();
+                    renderAll();
+                }
+                return;
+            }
+            if (action === 'clear-filter') {
+                clearSearchFilter();
+                renderAll();
+                return;
+            }
+            if (action === 'toggle-pin') {
+                e.stopPropagation();
+                togglePin(actionEl.dataset.model);
+                return;
+            }
+            if (action === 'pin-up') {
+                e.stopPropagation();
+                movePinned(actionEl.dataset.model, -1);
+                return;
+            }
+            if (action === 'pin-down') {
+                e.stopPropagation();
+                movePinned(actionEl.dataset.model, 1);
+                return;
+            }
+            if (action === 'save-model-combo') {
+                e.stopPropagation();
+                openComboDraft({
+                    mode: 'create',
+                    url: state.currentUrl,
+                    model: actionEl.dataset.model,
+                });
+                return;
+            }
+            if (action === 'select-model') {
+                if (Date.now() < state.suppressClickUntil) return;
+                applyModel(actionEl.dataset.model);
+                return;
+            }
+            if (action === 'load-more') {
+                state.visibleLimit += PAGE_SIZE;
+                renderAll();
+                return;
+            }
+            if (action === 'switch-tab') {
+                const nextTab = actionEl.dataset.tab;
+                if (nextTab === 'all' || nextTab === 'pinned') {
+                    state.settings.activeTab = nextTab;
+                    state.visibleLimit = PAGE_SIZE;
+                    persistSettings();
+                    renderAll();
+                }
+                return;
+            }
+            if (action === 'close-note') {
+                closeNoteDraft();
+                return;
+            }
+            if (action === 'save-note') {
+                saveNoteFromDraft();
+            }
+        });
+
+        dom.noteEditor.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                saveNoteFromDraft();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                closeNoteDraft();
             }
         });
     }
@@ -1065,7 +1633,6 @@
             urlEl.addEventListener('change', syncFromDom);
         }
 
-        // 将原生「输入模型名」框直接作为实时搜索框
         if (modelEl) {
             modelEl.addEventListener('input', (e) => {
                 const val = String(modelEl.value ?? '');
@@ -1080,8 +1647,6 @@
                 state.query = val;
                 state.searchActive = trimmed.length > 0;
                 state.visibleLimit = PAGE_SIZE;
-
-                // 如果正在星标页搜索且星标 0 命中但全部有命中，自动保留当前 Tab 并在空状态给出快捷跳转
                 renderAll();
             });
 
@@ -1091,7 +1656,7 @@
                     clearSearchFilter();
                     renderAll();
                 } else if (e.key === 'Enter' && state.searchActive) {
-                    const firstRow = dom.list?.querySelector('[data-action="select-model"], [data-action="apply-combo"]');
+                    const firstRow = dom.list?.querySelector('[data-action="select-model"]');
                     if (firstRow) {
                         e.preventDefault();
                         firstRow.click();
@@ -1127,18 +1692,26 @@
         if (!selectEl) return false;
 
         loadSettings();
+        installFetchSniffer();
 
         const panel = createPanelElement();
         const selectWrapper = selectEl.closest('.flex-container') || selectEl;
         selectWrapper.parentNode.insertBefore(panel, selectWrapper);
 
         dom.panel = panel;
+        dom.pinTabBtn = panel.querySelector('#smp_tab_pinned');
+        dom.allTabBtn = panel.querySelector('#smp_tab_all');
+        dom.subtabsScroll = panel.querySelector('#smp_subtabs_scroll');
+        dom.groupModeBtn = panel.querySelector('#smp_group_mode_btn');
         dom.nativeToggleBtn = panel.querySelector('#smp_native_toggle');
         dom.urlBadge = panel.querySelector('#smp_url_badge');
         dom.filterBar = panel.querySelector('#smp_filter_bar');
-        dom.comboEditor = panel.querySelector('#smp_combo_editor');
+        dom.noteEditor = panel.querySelector('#smp_note_editor');
         dom.notice = panel.querySelector('#smp_notice');
         dom.list = panel.querySelector('#smp_list');
+
+        mountInputRefreshButton();
+        mountApiPresetsHeader();
 
         state.mounted = true;
 
@@ -1161,6 +1734,8 @@
         if (attemptsLeft <= 0) return;
         setTimeout(() => initWithRetry(attemptsLeft - 1), 300);
     }
+
+    installFetchSniffer();
 
     if (window.jQuery) {
         window.jQuery(() => initWithRetry());
