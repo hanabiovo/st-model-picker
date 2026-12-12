@@ -1298,6 +1298,10 @@
             dom.urlBadge.title = state.currentUrl ? `当前中转站：${state.currentUrl}` : '尚未填写 Custom Endpoint (Base URL)';
         }
 
+        if (dom.clearInputBtn) {
+            dom.clearInputBtn.disabled = !state.currentModel;
+        }
+
         renderFilterBar(data);
         renderNoteEditor();
         renderList(data);
@@ -1506,27 +1510,59 @@
         return panel;
     }
 
-    function mountInputRefreshButton() {
-        if (document.getElementById('smp_refresh_models_btn')) return;
+    function mountInputControls() {
         const modelInput = document.getElementById('custom_model_id');
         if (!modelInput) return;
         const container = modelInput.closest('.flex-container');
         if (!container) return;
 
         container.classList.add('smp_model_input_row');
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'smp_refresh_models_btn';
-        btn.className = 'smp_refresh_btn';
-        btn.title = '手动拉取 / 刷新最新模型列表';
-        btn.innerHTML = '<i class="fa-solid fa-rotate"></i>';
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            triggerRefreshModels();
-        });
 
-        container.insertBefore(btn, modelInput);
-        dom.refreshBtn = btn;
+        if (!document.getElementById('smp_refresh_models_btn')) {
+            const refreshBtn = document.createElement('button');
+            refreshBtn.type = 'button';
+            refreshBtn.id = 'smp_refresh_models_btn';
+            refreshBtn.className = 'smp_refresh_btn';
+            refreshBtn.title = '手动拉取 / 刷新最新模型列表';
+            refreshBtn.innerHTML = '<i class="fa-solid fa-rotate"></i>';
+            refreshBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                triggerRefreshModels();
+            });
+            container.insertBefore(refreshBtn, modelInput);
+            dom.refreshBtn = refreshBtn;
+        }
+
+        if (!document.getElementById('smp_clear_model_btn')) {
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.id = 'smp_clear_model_btn';
+            clearBtn.className = 'smp_refresh_btn smp_clear_input_btn';
+            clearBtn.title = '清空模型名 / 清除搜索';
+            clearBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+            clearBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                const $input = window.jQuery?.('#custom_model_id');
+                state.isProgrammaticInput = true;
+                try {
+                    if ($input?.length) {
+                        $input.val('').trigger('input').trigger('change');
+                    } else {
+                        modelInput.value = '';
+                        modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+                        modelInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                } finally {
+                    state.isProgrammaticInput = false;
+                }
+                state.currentModel = '';
+                clearSearchFilter();
+                renderAll();
+                modelInput.focus();
+            });
+            modelInput.insertAdjacentElement('afterend', clearBtn);
+            dom.clearInputBtn = clearBtn;
+        }
     }
 
     function mountApiPresetsHeader() {
@@ -1966,7 +2002,7 @@
         dom.notice = panel.querySelector('#smp_notice');
         dom.list = panel.querySelector('#smp_list');
 
-        mountInputRefreshButton();
+        mountInputControls();
         mountApiPresetsHeader();
 
         state.mounted = true;

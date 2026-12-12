@@ -42,10 +42,15 @@
     transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.smp_refresh_btn:hover {
+.smp_refresh_btn:hover:not(:disabled) {
     opacity: 1;
     border-color: var(--SmartThemeQuoteColor, #6aa6ff);
     background-color: rgba(106, 166, 255, 0.14);
+}
+
+.smp_refresh_btn:disabled {
+    opacity: 0.28;
+    cursor: default;
 }
 
 .smp_refresh_btn.smp_spinning i {
