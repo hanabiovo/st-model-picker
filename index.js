@@ -2038,6 +2038,11 @@
         let startX = 0;
         let startY = 0;
         let targetModel = null;
+        let activePointerId = null;
+        let activeTouchPointer = false;
+        let longPressTriggered = false;
+        let lastNonMousePointerAt = 0;
+        let suppressContextMenuUntil = 0;
 
         const cancel = () => {
             if (timer) {
@@ -2047,20 +2052,46 @@
             targetModel = null;
         };
 
+        const resetPointer = (e) => {
+            if (activePointerId !== null && e?.pointerId === activePointerId) {
+                if (longPressTriggered) {
+                    state.suppressClickUntil = Date.now() + 420;
+                }
+                activePointerId = null;
+                longPressTriggered = false;
+            }
+            if (e && e.pointerType && e.pointerType !== 'mouse') {
+                activeTouchPointer = false;
+                lastNonMousePointerAt = Date.now();
+            }
+            cancel();
+        };
+
         dom.list.addEventListener('pointerdown', (e) => {
+            if (e.pointerType && e.pointerType !== 'mouse') {
+                activeTouchPointer = true;
+                lastNonMousePointerAt = Date.now();
+            } else if (e.pointerType === 'mouse') {
+                activeTouchPointer = false;
+            }
             if (e.button !== 0 && e.pointerType === 'mouse') return;
             if (e.target.closest('button')) return;
             const row = e.target.closest('.smp_row[data-model]');
             if (!row) return;
 
             cancel();
+            activePointerId = e.pointerId;
+            longPressTriggered = false;
             startX = e.clientX;
             startY = e.clientY;
             targetModel = row.dataset.model;
             timer = setTimeout(() => {
                 const modelId = targetModel;
                 cancel();
-                state.suppressClickUntil = Date.now() + 420;
+                longPressTriggered = true;
+                const now = Date.now();
+                state.suppressClickUntil = now + 420;
+                suppressContextMenuUntil = now + 1000;
                 openNoteDraft(modelId);
             }, LONG_PRESS_MS);
         });
@@ -2072,15 +2103,34 @@
             }
         });
 
-        dom.list.addEventListener('pointerup', cancel);
-        dom.list.addEventListener('pointercancel', cancel);
-        dom.list.addEventListener('pointerleave', cancel);
+        dom.list.addEventListener('pointerup', resetPointer);
+        dom.list.addEventListener('pointercancel', resetPointer);
+        dom.list.addEventListener('pointerleave', (e) => {
+            if (e.pointerType === 'mouse') {
+                resetPointer(e);
+            } else {
+                activeTouchPointer = false;
+                cancel();
+            }
+        });
 
-        // 桌面端顺手支持右键打开备注编辑
+        // 桌面端顺手支持右键打开备注编辑（移动端长按触发的 contextmenu 仅屏蔽系统菜单，避免重复触发）
         dom.list.addEventListener('contextmenu', (e) => {
             const row = e.target.closest('.smp_row[data-model]');
             if (!row || e.target.closest('button')) return;
             e.preventDefault();
+
+            const now = Date.now();
+            const isMouseContextMenu = e.pointerType === 'mouse';
+            const isTouchLike = !isMouseContextMenu && (
+                (e.pointerType && e.pointerType !== 'mouse')
+                || activeTouchPointer
+                || now < suppressContextMenuUntil
+                || (now - lastNonMousePointerAt < 1000)
+            );
+            if (isTouchLike) return;
+
+            cancel();
             openNoteDraft(row.dataset.model);
         });
     }
@@ -2090,6 +2140,11 @@
         let startX = 0;
         let startY = 0;
         let targetGroup = null;
+        let activePointerId = null;
+        let activeTouchPointer = false;
+        let longPressTriggered = false;
+        let lastNonMousePointerAt = 0;
+        let suppressContextMenuUntil = 0;
 
         const cancel = () => {
             if (timer) {
@@ -2099,19 +2154,45 @@
             targetGroup = null;
         };
 
+        const resetPointer = (e) => {
+            if (activePointerId !== null && e?.pointerId === activePointerId) {
+                if (longPressTriggered) {
+                    state.suppressClickUntil = Date.now() + 420;
+                }
+                activePointerId = null;
+                longPressTriggered = false;
+            }
+            if (e && e.pointerType && e.pointerType !== 'mouse') {
+                activeTouchPointer = false;
+                lastNonMousePointerAt = Date.now();
+            }
+            cancel();
+        };
+
         dom.subtabsScroll.addEventListener('pointerdown', (e) => {
+            if (e.pointerType && e.pointerType !== 'mouse') {
+                activeTouchPointer = true;
+                lastNonMousePointerAt = Date.now();
+            } else if (e.pointerType === 'mouse') {
+                activeTouchPointer = false;
+            }
             if (e.button !== 0 && e.pointerType === 'mouse') return;
             const tab = e.target.closest('.smp_subtab[data-group]');
             if (!tab) return;
 
             cancel();
+            activePointerId = e.pointerId;
+            longPressTriggered = false;
             startX = e.clientX;
             startY = e.clientY;
             targetGroup = tab.dataset.group;
             timer = setTimeout(() => {
                 const groupKey = targetGroup;
                 cancel();
-                state.suppressClickUntil = Date.now() + 420;
+                longPressTriggered = true;
+                const now = Date.now();
+                state.suppressClickUntil = now + 420;
+                suppressContextMenuUntil = now + 1000;
                 togglePinGroup(groupKey);
             }, LONG_PRESS_MS);
         });
@@ -2123,15 +2204,34 @@
             }
         });
 
-        dom.subtabsScroll.addEventListener('pointerup', cancel);
-        dom.subtabsScroll.addEventListener('pointercancel', cancel);
-        dom.subtabsScroll.addEventListener('pointerleave', cancel);
+        dom.subtabsScroll.addEventListener('pointerup', resetPointer);
+        dom.subtabsScroll.addEventListener('pointercancel', resetPointer);
+        dom.subtabsScroll.addEventListener('pointerleave', (e) => {
+            if (e.pointerType === 'mouse') {
+                resetPointer(e);
+            } else {
+                activeTouchPointer = false;
+                cancel();
+            }
+        });
 
-        // 桌面端顺手支持右键固定/取消固定子 Tab
+        // 桌面端顺手支持右键固定/取消固定子 Tab（移动端长按触发的 contextmenu 仅屏蔽系统菜单，避免叠加两次）
         dom.subtabsScroll.addEventListener('contextmenu', (e) => {
             const tab = e.target.closest('.smp_subtab[data-group]');
             if (!tab) return;
             e.preventDefault();
+
+            const now = Date.now();
+            const isMouseContextMenu = e.pointerType === 'mouse';
+            const isTouchLike = !isMouseContextMenu && (
+                (e.pointerType && e.pointerType !== 'mouse')
+                || activeTouchPointer
+                || now < suppressContextMenuUntil
+                || (now - lastNonMousePointerAt < 1000)
+            );
+            if (isTouchLike) return;
+
+            cancel();
             togglePinGroup(tab.dataset.group);
         });
     }
