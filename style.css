@@ -253,12 +253,14 @@
     border-radius: 999px;
     background-color: rgba(255, 255, 255, 0.04);
     color: var(--SmartThemeBodyColor, inherit);
-    opacity: 0.78;
+    opacity: 0.8;
     font-size: 0.8em;
     line-height: 1.3;
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
+    user-select: none;
+    -webkit-user-select: none;
     transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
@@ -267,11 +269,22 @@
     background-color: rgba(255, 255, 255, 0.09);
 }
 
+.smp_subtab.smp_subtab_pinned {
+    opacity: 0.96;
+    border-color: rgba(240, 180, 41, 0.58);
+    background-color: rgba(240, 180, 41, 0.13);
+}
+
 .smp_subtab.smp_subtab_active {
     opacity: 1;
     font-weight: 600;
     border-color: var(--SmartThemeQuoteColor, #6aa6ff);
-    background-color: rgba(106, 166, 255, 0.2);
+    background-color: rgba(106, 166, 255, 0.22);
+}
+
+.smp_subtab.smp_subtab_pinned.smp_subtab_active {
+    border-color: #f0b429;
+    background-color: rgba(240, 180, 41, 0.24);
 }
 
 .smp_subtab_label {
@@ -279,6 +292,25 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* 厂商内联 SVG Logo */
+.smp_vlogo {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    display: inline-block;
+}
+
+.smp_vlogo_gemini { color: #7aa2ff; }
+.smp_vlogo_claude { color: #e08261; }
+.smp_vlogo_openai { color: #19c37d; }
+.smp_vlogo_deepseek { color: #5b7cff; }
+.smp_vlogo_grok { color: currentColor; }
+.smp_vlogo_qwen { color: #8b6eff; }
+.smp_vlogo_kimi { color: #38bdf8; }
+.smp_vlogo_glm { color: #4c8dff; }
+.smp_vlogo_llama { color: #2b82ff; }
+.smp_vlogo_mistral { color: #f59e0b; }
 
 /* 最右侧分类方式切换按钮 */
 .smp_mode_btn {
@@ -853,8 +885,12 @@
     padding: 0 1px;
 }
 
-/* 触屏/窄屏适配 */
-@media (hover: none), (max-width: 640px) {
+/* 触屏/手机端适配：最多展示约 6 行模型，避免把 API 菜单拉得过长 */
+@media (hover: none), (max-width: 768px) {
+    .smp_list {
+        max-height: 204px;
+    }
+
     .smp_row_actions {
         opacity: 0.9;
     }

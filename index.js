@@ -9,21 +9,35 @@
     const SEARCH_PLACEHOLDER = '输入模型 ID 或关键词实时搜索（空格分隔多词）';
 
     const GROUP_MODES = [
-        { key: 'model', label: '模型', title: '按现役主流模型系列归类（不区分版本号，如 Claude Opus / Sonnet / Gemini Pro / GPT / DeepSeek R1 等）' },
-        { key: 'prefix', label: '前缀', title: '按模型名前缀分组（如 [前缀] / 厂商/）' },
-        { key: 'vendor', label: '厂商', title: '按模型厂商/渠道分组（Claude / Gemini / GPT / DeepSeek 等）' },
+        { key: 'model', label: '模型', title: '按现役主流模型系列归类（不区分版本号，长按子标签可固定到最前）' },
+        { key: 'prefix', label: '前缀', title: '按模型名前缀分组（如 [前缀] / 厂商/，长按子标签可固定到最前）' },
+        { key: 'vendor', label: '厂商', title: '按模型厂商/渠道分组（Claude / Gemini / GPT / DeepSeek 等，长按子标签可固定到最前）' },
         { key: 'billing', label: '计费', title: '按计费方式分组（优先读取中转站原生参数与模型备注，回退模型名识别）' },
     ];
 
+    const VENDOR_SVGS = {
+        gemini: '<svg class="smp_vlogo smp_vlogo_gemini" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1.5C12.7 7.6 16.4 11.3 22.5 12c-6.1.7-9.8 4.4-10.5 10.5C11.3 16.4 7.6 12.7 1.5 12 7.6 11.3 11.3 7.6 12 1.5Z"/></svg>',
+        claude: '<svg class="smp_vlogo smp_vlogo_claude" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2l1.4 6.1 5.1-3.6-2.9 5.5 6.2 1.1-5.8 2.4 4.1 4.8-5.9-2.2-.2 6.2-2-5.9-2 5.9-.2-6.2-5.9 2.2 4.1-4.8-5.8-2.4 6.2-1.1-2.9-5.5 5.1 3.6Z"/></svg>',
+        openai: '<svg class="smp_vlogo smp_vlogo_openai" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3.2a4.4 4.4 0 0 1 4.1 2.9 4.4 4.4 0 0 1 3.9 6.6 4.4 4.4 0 0 1-2.2 6.4 4.4 4.4 0 0 1-5.8 1.7 4.4 4.4 0 0 1-4.1-2.9 4.4 4.4 0 0 1-3.9-6.6 4.4 4.4 0 0 1 2.2-6.4A4.4 4.4 0 0 1 12 3.2Z"/><circle cx="12" cy="12" r="2.3" fill="currentColor"/></svg>',
+        deepseek: '<svg class="smp_vlogo smp_vlogo_deepseek" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 12.2c-1.1-.4-2.2-.2-3 .5-.8-2.9-3.6-5-7-5-4.3 0-7.7 3.1-7.7 6.8 0 1.4.5 2.7 1.3 3.8 1.5 1.1 3.7 1.7 6.2 1.7 4.2 0 7.1-1.9 8-4.7 1 .2 2-.2 2.7-1 .2-.3.1-.8-.5-1.1v-1ZM9.2 13.6a1.1 1.1 0 1 1 0-2.2 1.1 1.1 0 0 1 0 2.2Z"/></svg>',
+        grok: '<svg class="smp_vlogo smp_vlogo_grok" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18.6 3h2.9l-7.2 8.2L22 21h-5.8l-4.5-5.8L6.5 21H3.6l7.7-8.8L4 3h6l4 5.3L18.6 3Z"/></svg>',
+        qwen: '<svg class="smp_vlogo smp_vlogo_qwen" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.2 20.5 7v10L12 21.8 3.5 17V7L12 2.2Zm0 4.2L7.2 9.1v5.8L12 17.6l4.8-2.7V9.1L12 6.4Z"/></svg>',
+        kimi: '<svg class="smp_vlogo smp_vlogo_kimi" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.8 3.4a8.8 8.8 0 1 0 4.8 15.1 7.2 7.2 0 1 1-4.8-15.1Z"/></svg>',
+        glm: '<svg class="smp_vlogo smp_vlogo_glm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9.5" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="15" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>',
+        llama: '<svg class="smp_vlogo smp_vlogo_llama" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M7.5 16.5c-2.5 0-4.5-2-4.5-4.5s2-4.5 4.5-4.5c2.2 0 3.7 1.9 4.5 4.5.8 2.6 2.3 4.5 4.5 4.5 2.5 0 4.5-2 4.5-4.5s-2-4.5-4.5-4.5c-2.2 0-3.7 1.9-4.5 4.5-.8 2.6-2.3 4.5-4.5 4.5Z"/></svg>',
+        mistral: '<svg class="smp_vlogo smp_vlogo_mistral" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h4v4H3V5Zm14 0h4v4h-4V5ZM3 10h8v4H3v-4Zm10 0h8v4h-8v-4ZM3 15h4v4H3v-4Zm7 0h4v4h-4v-4Zm7 0h4v4h-4v-4Z"/></svg>',
+    };
+
     const DEFAULT_SETTINGS = {
-        version: 2,
-        activeTab: 'pinned',   // 'pinned' | 'all'
-        groupMode: 'model',    // 'model' | 'prefix' | 'vendor' | 'billing'
+        version: 3,
+        activeTab: 'pinned',      // 'pinned' | 'all'
+        groupMode: 'model',       // 'model' | 'prefix' | 'vendor' | 'billing'
         activeGroup: '__all__',
         hideNativeSelect: true,
-        pinnedByUrl: {},       // Record<normalizedUrl, string[]>
-        notesByUrl: {},        // Record<normalizedUrl, Record<modelId, string>>
-        combos: [],            // Array<{ id, name, url, model, createdAt }>
+        pinnedByUrl: {},          // Record<normalizedUrl, string[]>
+        pinnedGroupsByMode: {},   // Record<groupMode, string[]>
+        notesByUrl: {},           // Record<normalizedUrl, Record<modelId, string>>
+        combos: [],               // Array<{ id, name, url, model, createdAt }>
     };
 
     const state = {
@@ -62,6 +76,7 @@
             activeGroup: DEFAULT_SETTINGS.activeGroup,
             hideNativeSelect: DEFAULT_SETTINGS.hideNativeSelect,
             pinnedByUrl: {},
+            pinnedGroupsByMode: {},
             notesByUrl: {},
             combos: [],
         };
@@ -196,6 +211,22 @@
                         }
                     }
                     if (deduped.length) base.pinnedByUrl[k] = deduped;
+                }
+            }
+        }
+        if (raw.pinnedGroupsByMode && typeof raw.pinnedGroupsByMode === 'object') {
+            for (const [modeKey, arr] of Object.entries(raw.pinnedGroupsByMode)) {
+                if (GROUP_MODES.some(m => m.key === modeKey) && Array.isArray(arr)) {
+                    const deduped = [];
+                    const seen = new Set();
+                    for (const item of arr) {
+                        const g = String(item ?? '').trim();
+                        if (g && !seen.has(g)) {
+                            seen.add(g);
+                            deduped.push(g);
+                        }
+                    }
+                    if (deduped.length) base.pinnedGroupsByMode[modeKey] = deduped;
                 }
             }
         }
@@ -535,6 +566,64 @@
         return classifyByPrefix(modelId);
     }
 
+    function getPinnedGroups(mode = state.settings.groupMode) {
+        const list = state.settings.pinnedGroupsByMode?.[mode];
+        return Array.isArray(list) ? list : [];
+    }
+
+    function togglePinGroup(groupKey, mode = state.settings.groupMode) {
+        const key = String(groupKey ?? '').trim();
+        if (!key) return;
+        const list = [...getPinnedGroups(mode)];
+        const idx = list.indexOf(key);
+
+        if (idx >= 0) {
+            list.splice(idx, 1);
+            showNotice(`已取消固定分组：${key}`);
+        } else {
+            list.push(key);
+            showNotice(`已固定分组到前排：${key}`);
+        }
+
+        if (list.length) {
+            state.settings.pinnedGroupsByMode[mode] = list;
+        } else {
+            delete state.settings.pinnedGroupsByMode[mode];
+        }
+        persistSettings();
+        renderAll();
+    }
+
+    function formatGroupDisplay(groupKey, mode) {
+        const key = String(groupKey ?? '');
+        if (mode !== 'model' && mode !== 'vendor') {
+            return { logo: '', text: key };
+        }
+
+        if (key === 'Gemini') return { logo: VENDOR_SVGS.gemini, text: 'Gemini' };
+        if (key.startsWith('Gemini ')) return { logo: VENDOR_SVGS.gemini, text: key.slice(7) };
+        if (key === 'Gemma') return { logo: VENDOR_SVGS.gemini, text: 'Gemma' };
+
+        if (key === 'Claude') return { logo: VENDOR_SVGS.claude, text: 'Claude' };
+        if (key.startsWith('Claude ')) return { logo: VENDOR_SVGS.claude, text: key.slice(7) };
+
+        if (key === 'GPT' || key === 'GPT / OpenAI') return { logo: VENDOR_SVGS.openai, text: 'GPT' };
+        if (key === 'OpenAI o系列') return { logo: VENDOR_SVGS.openai, text: 'o系列' };
+        if (key === 'Codex') return { logo: VENDOR_SVGS.openai, text: 'Codex' };
+
+        if (key === 'DeepSeek') return { logo: VENDOR_SVGS.deepseek, text: 'DeepSeek' };
+        if (key.startsWith('DeepSeek ')) return { logo: VENDOR_SVGS.deepseek, text: key.slice(9) };
+
+        if (key === 'Grok') return { logo: VENDOR_SVGS.grok, text: 'Grok' };
+        if (key === 'Qwen') return { logo: VENDOR_SVGS.qwen, text: 'Qwen' };
+        if (key === 'Kimi') return { logo: VENDOR_SVGS.kimi, text: 'Kimi' };
+        if (key === 'GLM') return { logo: VENDOR_SVGS.glm, text: 'GLM' };
+        if (key === 'Llama') return { logo: VENDOR_SVGS.llama, text: 'Llama' };
+        if (key === 'Mistral') return { logo: VENDOR_SVGS.mistral, text: 'Mistral' };
+
+        return { logo: '', text: key };
+    }
+
     function buildGroups(models, mode) {
         const countMap = new Map();
         for (const id of models) {
@@ -542,10 +631,20 @@
             countMap.set(key, (countMap.get(key) || 0) + 1);
         }
 
-        const groups = Array.from(countMap.entries()).map(([key, count]) => ({ key, count }));
+        const pinnedOrder = getPinnedGroups(mode);
+        const pinnedIndexMap = new Map(pinnedOrder.map((k, i) => [k, i]));
+
+        const groups = Array.from(countMap.entries()).map(([key, count]) => ({
+            key,
+            count,
+            pinned: pinnedIndexMap.has(key),
+            pinRank: pinnedIndexMap.has(key) ? pinnedIndexMap.get(key) : Infinity,
+        }));
         const tailKeys = new Set(['多模态 / 工具', '其他', '未标注']);
 
         groups.sort((a, b) => {
+            if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+            if (a.pinned && b.pinned) return a.pinRank - b.pinRank;
             const aTail = tailKeys.has(a.key) ? 1 : 0;
             const bTail = tailKeys.has(b.key) ? 1 : 0;
             if (aTail !== bTail) return aTail - bTail;
@@ -1162,23 +1261,33 @@
             dom.subtabsScroll.classList.toggle('smp_hidden', !isAllTab || data.groups.length === 0);
             if (isAllTab && data.groups.length > 0) {
                 dom.subtabsScroll.innerHTML = data.groups
-                    .map(g => `
-                        <button type="button" class="smp_subtab ${data.activeGroup === g.key ? 'smp_subtab_active' : ''}" data-action="select-group" data-group="${escapeHtml(g.key)}" title="${escapeHtml(g.key)}（${g.count}）">
-                            <span class="smp_subtab_label">${escapeHtml(g.key)}</span>
-                            <span class="smp_tab_badge">${g.count}</span>
-                        </button>
-                    `)
+                    .map(g => {
+                        const disp = formatGroupDisplay(g.key, state.settings.groupMode);
+                        const classes = [
+                            'smp_subtab',
+                            data.activeGroup === g.key ? 'smp_subtab_active' : '',
+                            g.pinned ? 'smp_subtab_pinned' : '',
+                        ].filter(Boolean).join(' ');
+                        const tip = `${g.key}（${g.count}）· 长按${g.pinned ? '取消固定' : '固定到最前'}`;
+                        return `
+                            <button type="button" class="${classes}" data-action="select-group" data-group="${escapeHtml(g.key)}" title="${escapeHtml(tip)}">
+                                ${disp.logo}
+                                <span class="smp_subtab_label">${escapeHtml(disp.text)}</span>
+                                <span class="smp_tab_badge">${g.count}</span>
+                            </button>
+                        `;
+                    })
                     .join('');
             } else {
                 dom.subtabsScroll.innerHTML = '';
             }
         }
 
-        // 最右侧分类模式切换按钮
+        // 最右侧分类模式切换按钮（纯文字「按模型」「按前缀」「按厂商」「按计费」）
         if (dom.groupModeBtn) {
             dom.groupModeBtn.classList.toggle('smp_hidden', !isAllTab);
             const modeObj = GROUP_MODES.find(m => m.key === state.settings.groupMode) || GROUP_MODES[0];
-            dom.groupModeBtn.innerHTML = `<i class="fa-solid fa-sliders"></i><span>${escapeHtml(modeObj.label)}</span>`;
+            dom.groupModeBtn.textContent = `按${modeObj.label}`;
             dom.groupModeBtn.title = `${modeObj.title}（点击切换分类方式）`;
         }
 
@@ -1573,6 +1682,57 @@
         });
     }
 
+    function bindLongPressForSubtabs() {
+        let timer = null;
+        let startX = 0;
+        let startY = 0;
+        let targetGroup = null;
+
+        const cancel = () => {
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            targetGroup = null;
+        };
+
+        dom.subtabsScroll.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            const tab = e.target.closest('.smp_subtab[data-group]');
+            if (!tab) return;
+
+            cancel();
+            startX = e.clientX;
+            startY = e.clientY;
+            targetGroup = tab.dataset.group;
+            timer = setTimeout(() => {
+                const groupKey = targetGroup;
+                cancel();
+                state.suppressClickUntil = Date.now() + 420;
+                togglePinGroup(groupKey);
+            }, LONG_PRESS_MS);
+        });
+
+        dom.subtabsScroll.addEventListener('pointermove', (e) => {
+            if (!timer) return;
+            if (Math.hypot(e.clientX - startX, e.clientY - startY) > 8) {
+                cancel();
+            }
+        });
+
+        dom.subtabsScroll.addEventListener('pointerup', cancel);
+        dom.subtabsScroll.addEventListener('pointercancel', cancel);
+        dom.subtabsScroll.addEventListener('pointerleave', cancel);
+
+        // 桌面端顺手支持右键固定/取消固定子 Tab
+        dom.subtabsScroll.addEventListener('contextmenu', (e) => {
+            const tab = e.target.closest('.smp_subtab[data-group]');
+            if (!tab) return;
+            e.preventDefault();
+            togglePinGroup(tab.dataset.group);
+        });
+    }
+
     function bindPanelEvents() {
         dom.nativeToggleBtn.addEventListener('click', () => {
             state.settings.hideNativeSelect = !state.settings.hideNativeSelect;
@@ -1593,6 +1753,7 @@
         }, { passive: false });
 
         bindLongPressForNotes();
+        bindLongPressForSubtabs();
 
         dom.panel.addEventListener('click', (e) => {
             const tabBtn = e.target.closest('.smp_tab[data-tab]');
@@ -1622,6 +1783,7 @@
             const action = actionEl.dataset.action;
 
             if (action === 'select-group') {
+                if (Date.now() < state.suppressClickUntil) return;
                 const groupKey = actionEl.dataset.group;
                 if (groupKey) {
                     state.settings.activeGroup =
