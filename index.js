@@ -44,6 +44,7 @@
         settings: cloneDefaultSettings(),
         models: [],            // 当前 #model_custom_select 拉取到的模型 ID 列表
         modelMetaByUrl: {},    // Record<normalizedUrl, Record<modelId, object>>
+        customSecrets: [],     // SillyTavern 原生 api_key_custom 密钥列表（仅元数据，无明文）
         currentUrl: '',        // 当前 #custom_api_url_text 的原始值
         currentModel: '',      // 当前 #custom_model_id 的值
         searchActive: false,   // 仅当用户在原生 #custom_model_id 手动输入时激活过滤
@@ -253,6 +254,8 @@
                     name: String(c.name || '').trim() || `${getUrlHostLabel(c.url)} · ${c.model}`,
                     url: String(c.url ?? '').trim(),
                     model: String(c.model ?? '').trim(),
+                    secretId: String(c.secretId ?? '').trim(),
+                    secretLabel: String(c.secretLabel ?? '').trim(),
                     createdAt: Number(c.createdAt) || Date.now(),
                 }));
         }
@@ -330,6 +333,120 @@
 
     function getModelMeta(modelId, urlKey = getCurrentUrlKey()) {
         return state.modelMetaByUrl[urlKey]?.[modelId] || null;
+    }
+
+    /* ---------------- SillyTavern 原生 Secrets API（安全绑定与切换 api_key_custom） ---------------- */
+
+    function getStRequestHeaders(options) {
+        const ctx = getContext();
+        if (typeof ctx?.getRequestHeaders === 'function') {
+            return ctx.getRequestHeaders(options);
+        }
+        return options?.omitContentType ? {} : { 'Content-Type': 'application/json' };
+    }
+
+    async function fetchCustomSecrets() {
+        try {
+            const resp = await fetch('/api/secrets/read', {
+                method: 'POST',
+                headers: getStRequestHeaders({ omitContentType: true }),
+            });
+            if (!resp.ok) return state.customSecrets;
+            const data = await resp.json();
+            const list = Array.isArray(data?.api_key_custom) ? data.api_key_custom : [];
+            state.customSecrets = list.map(s => ({
+                id: String(s.id ?? ''),
+                label: String(s.label ?? ''),
+                value: String(s.value ?? ''),
+                active: Boolean(s.active),
+            })).filter(s => s.id);
+            updateCustomKeyPlaceholder();
+            return state.customSecrets;
+        } catch {
+            return state.customSecrets;
+        }
+    }
+
+    function getActiveCustomSecret() {
+        return state.customSecrets.find(s => s.active) || null;
+    }
+
+    function formatSecretOptionText(sec) {
+        if (!sec) return '';
+        if (sec.label && sec.value) return `${sec.label} (${sec.value})`;
+        return sec.label || sec.value || sec.id;
+    }
+
+    function updateCustomKeyPlaceholder() {
+        const inputEl = document.getElementById('api_key_custom');
+        if (!inputEl) return;
+        const active = getActiveCustomSecret();
+        const viewSecretsEl = document.getElementById('viewSecrets');
+        const savedText = viewSecretsEl?.getAttribute('key_saved_text') || '密钥已保存';
+        const missingText = viewSecretsEl?.getAttribute('missing_key_text') || '未保存密钥';
+        if (active) {
+            const label = active.label || active.value;
+            inputEl.setAttribute('placeholder', label ? `${savedText} (${label})` : savedText);
+        } else if (state.customSecrets.length === 0) {
+            inputEl.setAttribute('placeholder', missingText);
+        }
+    }
+
+    async function writeCustomSecret(rawKey, label) {
+        const val = String(rawKey ?? '').trim();
+        if (!val) return null;
+        try {
+            const resp = await fetch('/api/secrets/write', {
+                method: 'POST',
+                headers: getStRequestHeaders(),
+                body: JSON.stringify({
+                    key: 'api_key_custom',
+                    value: val,
+                    label: String(label ?? '').trim() || undefined,
+                }),
+            });
+            if (!resp.ok) return null;
+            const data = await resp.json();
+            const keyInput = document.getElementById('api_key_custom');
+            if (keyInput) keyInput.value = '';
+            await fetchCustomSecrets();
+            const id = String(data?.id ?? '');
+            const matched = state.customSecrets.find(s => s.id === id);
+            return {
+                id,
+                label: matched ? formatSecretOptionText(matched) : (label || ''),
+            };
+        } catch {
+            return null;
+        }
+    }
+
+    async function rotateCustomSecret(secretId) {
+        const id = String(secretId ?? '').trim();
+        if (!id) return { ok: false, missing: false };
+        try {
+            await fetchCustomSecrets();
+            const exists = state.customSecrets.some(s => s.id === id);
+            if (!exists) return { ok: false, missing: true };
+
+            // 清空输入框里可能残留的未提交明文 Key，避免覆盖切换后的密钥
+            const keyInput = document.getElementById('api_key_custom');
+            if (keyInput && keyInput.value) {
+                keyInput.value = '';
+                keyInput.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+
+            const resp = await fetch('/api/secrets/rotate', {
+                method: 'POST',
+                headers: getStRequestHeaders(),
+                body: JSON.stringify({ key: 'api_key_custom', id }),
+            });
+            if (!resp.ok) return { ok: false, missing: false };
+            await fetchCustomSecrets();
+            return { ok: true, missing: false };
+        } catch {
+            return { ok: false, missing: false };
+        }
     }
 
     /* ---------------- 旁路采集 /api/backends/chat-completions/status 原生模型元数据 ---------------- */
@@ -890,11 +1007,13 @@
         setModelNote(modelId, text);
     }
 
-    function saveComboFromDraft() {
+    async function saveComboFromDraft() {
         if (!state.comboDraft) return;
         const nameInput = dom.presetsDrawer?.querySelector('#smp_combo_name');
         const urlInput = dom.presetsDrawer?.querySelector('#smp_combo_url');
         const modelInput = dom.presetsDrawer?.querySelector('#smp_combo_model');
+        const secretSelect = dom.presetsDrawer?.querySelector('#smp_combo_secret_select');
+        const newKeyInput = dom.presetsDrawer?.querySelector('#smp_combo_new_key');
 
         const url = String(urlInput?.value ?? state.comboDraft.url ?? '').trim();
         const model = String(modelInput?.value ?? state.comboDraft.model ?? '').trim();
@@ -905,12 +1024,44 @@
             return;
         }
 
+        let secretId = String(secretSelect?.value ?? state.comboDraft.secretId ?? '').trim();
+        let secretLabel = '';
+
+        // 如果表单里填了新 Key，或原生 #api_key_custom 输入框里有未保存的新 Key 且选择了“使用当前输入框新密钥”
+        const typedNewKey = String(newKeyInput?.value ?? '').trim();
+        const nativeKeyVal = String(document.getElementById('api_key_custom')?.value ?? '').trim();
+
+        if (typedNewKey) {
+            const written = await writeCustomSecret(typedNewKey, name);
+            if (written?.id) {
+                secretId = written.id;
+                secretLabel = written.label;
+            }
+        } else if (secretId === '__native_input__' && nativeKeyVal) {
+            const written = await writeCustomSecret(nativeKeyVal, name);
+            if (written?.id) {
+                secretId = written.id;
+                secretLabel = written.label;
+            } else {
+                secretId = '';
+            }
+        } else if (secretId === '__native_input__') {
+            secretId = '';
+        }
+
+        if (secretId && !secretLabel) {
+            const found = state.customSecrets.find(s => s.id === secretId);
+            secretLabel = found ? formatSecretOptionText(found) : (state.comboDraft.secretLabel || '');
+        }
+
         if (state.comboDraft.mode === 'edit' && state.comboDraft.id) {
             const target = state.settings.combos.find(c => c.id === state.comboDraft.id);
             if (target) {
                 target.name = name;
                 target.url = url;
                 target.model = model;
+                target.secretId = secretId;
+                target.secretLabel = secretLabel;
                 showDrawerNotice(`已更新预设：${name}`);
             }
         } else {
@@ -921,6 +1072,8 @@
             if (existing) {
                 existing.name = name;
                 existing.url = url;
+                existing.secretId = secretId;
+                existing.secretLabel = secretLabel;
                 showDrawerNotice(`已更新同配置预设：${name}`);
             } else {
                 state.settings.combos.unshift({
@@ -928,6 +1081,8 @@
                     name,
                     url,
                     model,
+                    secretId,
+                    secretLabel,
                     createdAt: Date.now(),
                 });
                 showDrawerNotice(`已保存预设：${name}`);
@@ -958,17 +1113,29 @@
         renderAll();
     }
 
-    function openComboDraft(options) {
+    async function openComboDraft(options) {
         state.presetsDrawerOpen = true;
+        await fetchCustomSecrets();
+
         const url = String(options.url ?? state.currentUrl ?? '').trim();
         const model = String(options.model ?? state.currentModel ?? '').trim();
         const defaultName = options.name || (model ? `${getUrlHostLabel(url)} · ${model}` : '');
+        const nativeKeyVal = String(document.getElementById('api_key_custom')?.value ?? '').trim();
+        const activeSecret = getActiveCustomSecret();
+
+        let secretId = String(options.secretId ?? '').trim();
+        if (!secretId && options.mode !== 'edit') {
+            secretId = nativeKeyVal ? '__native_input__' : (activeSecret?.id || '');
+        }
+
         state.comboDraft = {
             mode: options.mode || 'create',
             id: options.id || null,
             name: defaultName,
             url,
             model,
+            secretId,
+            secretLabel: String(options.secretLabel ?? '').trim(),
         };
         renderPresetsDrawer();
         requestAnimationFrame(() => {
@@ -1043,7 +1210,7 @@
         renderAll();
     }
 
-    function applyCombo(combo) {
+    async function applyCombo(combo) {
         if (!combo) return;
         const prevUrlKey = normalizeUrl(state.currentUrl);
         const nextUrlKey = normalizeUrl(combo.url);
@@ -1052,6 +1219,14 @@
         const $url = window.jQuery?.('#custom_api_url_text');
         const $model = window.jQuery?.('#custom_model_id');
         const $select = window.jQuery?.('#model_custom_select');
+
+        let keySwitched = false;
+        let keyMissing = false;
+        if (combo.secretId) {
+            const res = await rotateCustomSecret(combo.secretId);
+            keySwitched = res.ok;
+            keyMissing = res.missing;
+        }
 
         state.isProgrammaticInput = true;
         try {
@@ -1086,12 +1261,19 @@
 
         state.currentModel = combo.model;
         clearSearchFilter();
-        if (urlChanged) {
-            showDrawerNotice(`已切换「${combo.name}」（如需刷新列表请点刷新/Connect）`, true);
+        renderAll();
+
+        if (keyMissing) {
+            showDrawerNotice(`已切换「${combo.name}」，但绑定的密钥已被删除，请点编辑重新绑定`);
+        } else if (urlChanged || keySwitched) {
+            const keyTip = keySwitched ? '（已同步密钥并自动刷新模型）' : '（未绑定密钥，如需切换 Key 请点编辑绑定）';
+            showDrawerNotice(`已切换「${combo.name}」${keyTip}`, !keySwitched);
+            if (keySwitched) {
+                setTimeout(() => triggerRefreshModels(), 150);
+            }
         } else {
             showDrawerNotice(`已切换「${combo.name}」`);
         }
-        renderAll();
     }
 
     function readModelsFromNativeSelect() {
@@ -1342,6 +1524,17 @@
         dom.presetsDrawer.classList.toggle('smp_hidden', !state.presetsDrawerOpen);
         if (!state.presetsDrawerOpen) return;
 
+        const nativeKeyVal = String(document.getElementById('api_key_custom')?.value ?? '').trim();
+        let secretOptionsHtml = '<option value="">不绑定密钥（保持当前 Key）</option>';
+        if (nativeKeyVal) {
+            secretOptionsHtml += `<option value="__native_input__" ${state.comboDraft?.secretId === '__native_input__' ? 'selected' : ''}>使用当前输入框里的未保存新密钥</option>`;
+        }
+        for (const sec of state.customSecrets) {
+            const labelText = `${formatSecretOptionText(sec)}${sec.active ? ' [当前生效]' : ''}`;
+            const selected = state.comboDraft?.secretId === sec.id ? 'selected' : '';
+            secretOptionsHtml += `<option value="${escapeHtml(sec.id)}" ${selected}>${escapeHtml(labelText)}</option>`;
+        }
+
         const combos = state.settings.combos;
         const draftHtml = state.comboDraft
             ? `
@@ -1356,6 +1549,10 @@
                         <input id="smp_combo_name" type="text" class="smp_editor_input" placeholder="预设名称（如：主力站 · Claude 3.7）" value="${escapeHtml(state.comboDraft.name)}" autocomplete="off">
                         <input id="smp_combo_url" type="text" class="smp_editor_input smp_mono" placeholder="中转站 Base URL" value="${escapeHtml(state.comboDraft.url)}" autocomplete="off">
                         <input id="smp_combo_model" type="text" class="smp_editor_input smp_mono" placeholder="模型 ID" value="${escapeHtml(state.comboDraft.model)}" autocomplete="off">
+                        <select id="smp_combo_secret_select" class="smp_editor_input" title="绑定酒馆密钥管理中的 API Key">
+                            ${secretOptionsHtml}
+                        </select>
+                        <input id="smp_combo_new_key" type="password" class="smp_editor_input smp_mono" placeholder="或直接粘贴新 API Key（可选，存入酒馆安全密钥库）" value="" autocomplete="new-password">
                     </div>
                     <div class="smp_editor_actions">
                         <button type="button" class="smp_btn smp_btn_primary" data-action="save-draft">保存预设</button>
@@ -1514,6 +1711,14 @@
             normalizeUrl(combo.url) === normalizeUrl(state.currentUrl) &&
             combo.model === state.currentModel;
 
+        const matchedSecret = combo.secretId ? state.customSecrets.find(s => s.id === combo.secretId) : null;
+        const keyBadgeText = matchedSecret
+            ? formatSecretOptionText(matchedSecret)
+            : (combo.secretId ? (combo.secretLabel || '已绑定密钥') : '');
+        const keyHtml = keyBadgeText
+            ? `<span class="smp_combo_key" title="已绑定酒馆密钥：${escapeHtml(keyBadgeText)}"><i class="fa-solid fa-key"></i> ${escapeHtml(keyBadgeText)}</span>`
+            : `<span class="smp_combo_key smp_combo_key_none" title="未绑定密钥，点右侧编辑按钮可关联"><i class="fa-solid fa-key"></i> 未绑 Key</span>`;
+
         return `
             <div class="smp_combo_card ${isCurrent ? 'smp_row_active' : ''}" data-action="apply-combo" data-combo-id="${escapeHtml(combo.id)}">
                 <div class="smp_combo_main">
@@ -1528,6 +1733,7 @@
                         <span class="smp_combo_url" title="${escapeHtml(combo.url || '未填写地址')}">
                             <i class="fa-solid fa-link"></i> ${escapeHtml(formatUrlShort(combo.url))}
                         </span>
+                        ${keyHtml}
                     </div>
                 </div>
                 <div class="smp_row_actions smp_combo_actions">
@@ -1742,10 +1948,16 @@
         dom.presetsBtn = btn;
         dom.presetsDrawer = drawer;
 
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
             state.presetsDrawerOpen = !state.presetsDrawerOpen;
-            if (!state.presetsDrawerOpen) state.comboDraft = null;
+            if (!state.presetsDrawerOpen) {
+                state.comboDraft = null;
+                renderPresetsDrawer();
+                return;
+            }
             renderPresetsDrawer();
+            await fetchCustomSecrets();
+            if (state.presetsDrawerOpen) renderPresetsDrawer();
         });
 
         drawer.addEventListener('click', (e) => {
@@ -1793,6 +2005,8 @@
                         name: combo.name,
                         url: combo.url,
                         model: combo.model,
+                        secretId: combo.secretId || '',
+                        secretLabel: combo.secretLabel || '',
                     });
                 }
                 return;

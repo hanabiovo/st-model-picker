@@ -794,11 +794,26 @@
 }
 
 .smp_combo_model,
-.smp_combo_url {
+.smp_combo_url,
+.smp_combo_key {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 100%;
+}
+
+.smp_combo_key {
+    color: var(--SmartThemeQuoteColor, #7aa2ff);
+}
+
+.smp_combo_key_none {
+    color: inherit;
+    opacity: 0.55;
+}
+
+.smp_editor_input option {
+    background-color: #1c202a;
+    color: #e5e5e5;
 }
 
 .smp_combo_meta i {
