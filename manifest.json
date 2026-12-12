@@ -1,0 +1,11 @@
+{
+    "display_name": "Model Picker (OpenAI 兼容模型选择器)",
+    "loading_order": 50,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Hana",
+    "version": "1.0.0",
+    "homePage": "https://github.com/hanabiovo/st-model-picker"
+}
